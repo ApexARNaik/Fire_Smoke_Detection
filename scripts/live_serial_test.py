@@ -1,0 +1,79 @@
+"""
+Standalone serial protocol diagnostic script for testing the ESP32-CAM
+UART connection before launching the full web dashboard.
+
+Usage:
+    python scripts/live_serial_test.py --port COM9 --baud 921600 --frames 10
+"""
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+import serial
+
+# Allow importing backend serial_protocol directly
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from app.services.serial_protocol import SerialProtocolError, read_frame_packet  # noqa: E402
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Test ESP32-CAM serial protocol")
+    parser.add_argument("--port", default="COM9", help="COM port (default: COM9)")
+    parser.add_argument("--baud", type=int, default=921600, help="Baud rate (default: 921600)")
+    parser.add_argument("--frames", type=int, default=10, help="Number of frames to capture")
+    args = parser.parse_args()
+
+    print(f"Opening {args.port} @ {args.baud} baud...")
+    ser = serial.Serial(
+        port=args.port,
+        baudrate=args.baud,
+        bytesize=serial.EIGHTBITS,
+        parity=serial.PARITY_NONE,
+        stopbits=serial.STOPBITS_ONE,
+        timeout=2.0,
+        xonxoff=False,
+        rtscts=False,
+        dsrdtr=False,
+    )
+    ser.setDTR(False)
+    ser.setRTS(False)
+    time.sleep(0.5)
+    ser.reset_input_buffer()
+
+    ok_count = 0
+    t_start = time.perf_counter()
+    try:
+        for i in range(args.frames):
+            ser.write(b"C")
+            ser.flush()
+            try:
+                kind, parsed = read_frame_packet(
+                    read_byte_fn=lambda n: ser.read(n),
+                    read_fn=lambda n: ser.read(n),
+                )
+                if kind == "ERR" or parsed is None:
+                    print(f"[{i+1}] ESP32 returned ERR,CAMERA_CAPTURE")
+                    continue
+                ok_count += 1
+                h = parsed.header
+                shape = parsed.image_bgr.shape
+                print(
+                    f"[{i+1}] frame_id={h.frame_id} size={h.jpeg_size}B "
+                    f"mq2_raw={h.mq2_raw} uptime={h.uptime_ms}ms shape={shape}"
+                )
+            except SerialProtocolError as exc:
+                print(f"[{i+1}] Protocol error: {exc}")
+                ser.reset_input_buffer()
+    finally:
+        ser.close()
+
+    elapsed = time.perf_counter() - t_start
+    fps = ok_count / elapsed if elapsed > 0 else 0.0
+    print(f"Done: {ok_count}/{args.frames} valid frames in {elapsed:.2f}s ({fps:.2f} FPS)")
+    return 0 if ok_count > 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

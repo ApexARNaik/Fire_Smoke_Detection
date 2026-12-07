@@ -1,0 +1,149 @@
+from typing import List, Literal, Optional
+from pydantic import BaseModel, Field
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok", "degraded"]
+    serial_connected: bool
+    camera_available: bool
+    model_available: bool
+    model_status: str
+    latest_data_timestamp: Optional[str] = None
+    simulation_active: bool
+
+
+class SerialPortInfo(BaseModel):
+    device: str
+    description: str
+    hwid: str
+
+
+class ConnectRequest(BaseModel):
+    port: str = Field(default="COM9", min_length=1)
+    baudrate: int = Field(default=921600, ge=9600, le=4000000)
+
+
+class ActionResponse(BaseModel):
+    success: bool
+    message: str
+
+
+class TelemetryLatest(BaseModel):
+    mq2_raw: Optional[int] = None
+    rolling_avg: Optional[float] = None
+    baseline: Optional[float] = None
+    threshold: int
+    calibrated: bool
+    anomaly: bool
+    frame_id: Optional[int] = None
+    device_uptime_ms: Optional[int] = None
+    host_timestamp: Optional[str] = None
+    stale: bool
+    simulation_active: bool
+
+
+class TelemetryHistoryPoint(BaseModel):
+    timestamp: str
+    mq2_raw: int
+    rolling_avg: float
+    baseline: Optional[float] = None
+    threshold_line: Optional[float] = None
+    anomaly: bool
+
+
+class TelemetryHistoryResponse(BaseModel):
+    points: List[TelemetryHistoryPoint]
+    baseline: Optional[float] = None
+    threshold: int
+    calibrated: bool
+    simulation_active: bool
+
+
+class DetectionBox(BaseModel):
+    label: str
+    category: Literal["fire", "smoke", "other"]
+    confidence: float
+    bbox: List[float]  # [x1, y1, x2, y2]
+
+
+class DetectionsLatestResponse(BaseModel):
+    model_available: bool
+    model_status: str
+    detections: List[DetectionBox]
+    fire_confidence: float
+    smoke_confidence: float
+    frame_id: Optional[int] = None
+    inference_latency_ms: Optional[float] = None
+    timestamp: Optional[str] = None
+    simulation_active: bool
+
+
+class SystemStatusResponse(BaseModel):
+    detection_state: Literal["NORMAL", "SUSPECT", "ALARM", "FAULT"]
+    state_reason: str
+    device_health: Literal["OK", "DEGRADED", "FAULT"]
+    health_reason: str
+    alarm_status: Literal["NONE", "SUSPECT", "ALARM"]
+    alarm_reason: str
+    camera_fps: float
+    inference_fps: float
+    model_available: bool
+    sensor_calibrated: bool
+    simulation_active: bool
+    last_transition_at: Optional[str] = None
+
+
+class EventItem(BaseModel):
+    id: int
+    timestamp: str
+    event_type: str
+    severity: str
+    previous_state: Optional[str] = None
+    new_state: str
+    reason: str
+    mq2_raw: Optional[int] = None
+    fire_confidence: Optional[float] = None
+    smoke_confidence: Optional[float] = None
+    frame_id: Optional[int] = None
+    snapshot_path: Optional[str] = None
+    source_mode: str
+
+
+class EventsResponse(BaseModel):
+    items: List[EventItem]
+    total: int
+    limit: int
+    offset: int
+
+
+class CalibrationResponse(BaseModel):
+    success: bool
+    calibrated: bool
+    baseline: Optional[float] = None
+    sample_count: int
+    message: str
+
+
+class ConfigSchema(BaseModel):
+    yolo_confidence_threshold: float
+    fusion_persistence_seconds: float
+    fusion_fire_alarm_confidence: float
+    mq2_anomaly_threshold: int
+    mq2_rolling_window: int
+    serial_port: str
+    serial_baudrate: int
+    simulation_mode: bool
+    unvalidated_defaults_notice: str = (
+        "Thresholds are unvalidated academic prototype defaults; calibrate before use."
+    )
+
+
+class ConfigUpdateRequest(BaseModel):
+    yolo_confidence_threshold: Optional[float] = Field(default=None, ge=0.05, le=0.99)
+    fusion_persistence_seconds: Optional[float] = Field(default=None, ge=0.0, le=30.0)
+    fusion_fire_alarm_confidence: Optional[float] = Field(default=None, ge=0.1, le=0.99)
+    mq2_anomaly_threshold: Optional[int] = Field(default=None, ge=10, le=4095)
+    mq2_rolling_window: Optional[int] = Field(default=None, ge=1, le=100)
+    serial_port: Optional[str] = Field(default=None, min_length=1)
+    serial_baudrate: Optional[int] = Field(default=None, ge=9600, le=4000000)
+    simulation_mode: Optional[bool] = None
