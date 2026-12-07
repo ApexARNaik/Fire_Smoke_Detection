@@ -142,7 +142,7 @@ class SerialAcquisitionService:
                 # Handle ESP32 reset when serial port opens
                 ser.setDTR(False)
                 ser.setRTS(False)
-                time.sleep(0.35)
+                time.sleep(0.5)
                 ser.reset_input_buffer()
                 ser.reset_output_buffer()
                 self._serial = ser

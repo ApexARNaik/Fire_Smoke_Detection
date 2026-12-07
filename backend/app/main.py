@@ -81,6 +81,12 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         inference_service.load_model()
+        if not sim_mode:
+            ok, msg = serial_service.connect(
+                port=runtime_config["serial_port"],
+                baudrate=runtime_config["serial_baudrate"],
+            )
+            print(f"[Serial Startup] {msg}")
         serial_service.start()
         inference_service.start()
         try:
