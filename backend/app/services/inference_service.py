@@ -211,7 +211,20 @@ class InferenceService:
             self._inference_timestamps.append(now_mono)
 
     def get_latest_detections(self) -> dict:
+        cam_ok = self._serial_service.get_status()["camera_available"]
         with self._lock:
+            if not cam_ok:
+                return {
+                    "model_available": self._model_available,
+                    "model_status": self._model_status,
+                    "detections": [],
+                    "fire_confidence": 0.0,
+                    "smoke_confidence": 0.0,
+                    "frame_id": None,
+                    "inference_latency_ms": None,
+                    "inference_fps": 0.0,
+                    "timestamp": None,
+                }
             fps = 0.0
             if len(self._inference_timestamps) >= 2:
                 span = self._inference_timestamps[-1] - self._inference_timestamps[0]
@@ -230,6 +243,8 @@ class InferenceService:
             }
 
     def get_latest_jpeg(self) -> Optional[bytes]:
+        if not self._serial_service.get_status()["camera_available"]:
+            return None
         with self._lock:
             if self._latest_annotated_jpeg is not None:
                 return self._latest_annotated_jpeg

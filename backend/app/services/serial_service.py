@@ -164,6 +164,7 @@ class SerialAcquisitionService:
             self._connected = False
             if not self._simulation_mode:
                 self._camera_available = False
+                self._latest_frame = None
                 self._frame_timestamps.clear()
 
     def _close_serial_unlocked(self) -> None:
@@ -221,6 +222,7 @@ class SerialAcquisitionService:
             self._step_hardware()
 
     def _step_hardware(self) -> None:
+        should_reconnect = False
         with self._port_lock:
             ser = self._serial
             if ser is None or not ser.is_open:
@@ -285,10 +287,13 @@ class SerialAcquisitionService:
                     self._camera_available = False
                     self._last_error = f"Serial connection lost: {exc}"
                 self._close_serial_unlocked()
-                # Attempt automatic recovery if port reappears
-                time.sleep(1.0)
-                if not self._stop_event.is_set() and not self._simulation_mode:
-                    self.connect(self._port, self._baudrate)
+                should_reconnect = True
+
+        # Reconnect outside _port_lock to avoid self-deadlock
+        if should_reconnect:
+            time.sleep(1.0)
+            if not self._stop_event.is_set() and not self._simulation_mode:
+                self.connect(self._port, self._baudrate)
 
     def _step_simulation(self) -> None:
         self._sim_frame_id += 1

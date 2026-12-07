@@ -4,6 +4,8 @@ import type { DetectionState } from "../types/api";
 
 interface HeaderProps {
   connected: boolean;
+  backendReachable: boolean;
+  serialPort: string;
   detectionState: DetectionState;
   activeRoute: "main" | "presentation";
   onNavigate: (route: "main" | "presentation") => void;
@@ -18,6 +20,8 @@ const stateBadgeClasses: Record<DetectionState, string> = {
 
 export function Header({
   connected,
+  backendReachable,
+  serialPort,
   detectionState,
   activeRoute,
   onNavigate,
@@ -96,20 +100,26 @@ export function Header({
 
           <span
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium ${
-              connected
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-slate-700 bg-slate-800 text-slate-300"
+              !backendReachable
+                ? "border-red-500/40 bg-red-500/10 text-red-300"
+                : connected
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : "border-amber-500/40 bg-amber-500/10 text-amber-300"
             }`}
           >
             <Radio className="h-3.5 w-3.5" />
-            {connected ? "COM9 · Connected" : "Standby"}
+            {!backendReachable
+              ? "Backend Offline"
+              : connected
+                ? `${serialPort} · Connected`
+                : `${serialPort} · Disconnected`}
           </span>
 
           <span
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-semibold ${stateBadgeClasses[detectionState]}`}
           >
             <Activity className="h-3.5 w-3.5" />
-            System: {detectionState}
+            System: {backendReachable ? detectionState : "N/A"}
           </span>
 
           <span className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-slate-300">

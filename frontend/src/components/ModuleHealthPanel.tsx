@@ -1,7 +1,111 @@
-import { CheckCircle2, Cpu, HardDrive } from "lucide-react";
-import { MODULE_HEALTH_ITEMS, SYSTEM_DETAILS } from "../data/presentationData";
+import { AlertTriangle, CheckCircle2, Cpu, HardDrive, XCircle } from "lucide-react";
+import type { ConfigSchema, HealthResponse, SystemStatusResponse, TelemetryLatest } from "../types/api";
 
-export function ModuleHealthPanel() {
+interface ModuleHealthPanelProps {
+  backendReachable: boolean;
+  health: HealthResponse | null;
+  systemStatus: SystemStatusResponse | null;
+  telemetry: TelemetryLatest | null;
+  config: ConfigSchema | null;
+}
+
+type ChipStatus = "ONLINE" | "CONNECTED" | "ACTIVE" | "READY" | "NOT LOADED" | "OFFLINE" | "DISCONNECTED";
+
+function StatusBadge({ status }: { status: ChipStatus }) {
+  const isGood =
+    status === "ONLINE" || status === "CONNECTED" || status === "ACTIVE" || status === "READY";
+  const isWarn = status === "NOT LOADED";
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+        isGood
+          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+          : isWarn
+            ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
+            : "border-red-500/30 bg-red-500/10 text-red-300"
+      }`}
+    >
+      {isGood ? (
+        <CheckCircle2 className="h-3 w-3" />
+      ) : isWarn ? (
+        <AlertTriangle className="h-3 w-3" />
+      ) : (
+        <XCircle className="h-3 w-3" />
+      )}
+      {status}
+    </span>
+  );
+}
+
+export function ModuleHealthPanel({
+  backendReachable,
+  health,
+  systemStatus,
+  telemetry,
+  config,
+}: ModuleHealthPanelProps) {
+  const port = config?.serial_port ?? "COM9";
+  const baud = config?.serial_baudrate ?? 921600;
+  const camOk = Boolean(backendReachable && health?.camera_available);
+  const serialOk = Boolean(backendReachable && health?.serial_connected);
+  const mq2Ok = Boolean(backendReachable && telemetry && !telemetry.stale && telemetry.mq2_raw != null);
+  const modelOk = Boolean(backendReachable && health?.model_available);
+
+  const modules: { name: string; detail: string; status: ChipStatus }[] = [
+    {
+      name: "Camera Module",
+      detail: "ESP32-CAM · GC2145 (160×120)",
+      status: camOk ? "ONLINE" : "OFFLINE",
+    },
+    {
+      name: "Gas Sensor Module",
+      detail: "MQ-2 Analog · GPIO14 (ADC2_CH6)",
+      status: mq2Ok ? "ONLINE" : "OFFLINE",
+    },
+    {
+      name: "Serial / UART Link",
+      detail: `${port} @ ${baud} bps (8N1)`,
+      status: serialOk ? "CONNECTED" : "DISCONNECTED",
+    },
+    {
+      name: "Backend Service",
+      detail: "FastAPI + Uvicorn Worker",
+      status: backendReachable ? "ACTIVE" : "OFFLINE",
+    },
+    {
+      name: "Vision Model Service",
+      detail: health?.model_status ?? "models/fire_smoke.pt",
+      status: modelOk ? "READY" : "NOT LOADED",
+    },
+    {
+      name: "Event Logging",
+      detail: "SQLite + Snapshot Archive",
+      status: backendReachable ? "ACTIVE" : "OFFLINE",
+    },
+  ];
+
+  const details = [
+    { label: "COM Port", value: port },
+    { label: "Baud Rate", value: `${baud} bps` },
+    { label: "Camera Resolution", value: "160 × 120 (GC2145)" },
+    {
+      label: "Model Status",
+      value: modelOk ? "fire_smoke.pt (Loaded)" : "Model Not Loaded",
+    },
+    {
+      label: "MQ-2 Baseline",
+      value:
+        telemetry?.calibrated && telemetry.baseline != null
+          ? `${telemetry.baseline.toFixed(1)} ADC`
+          : "Uncalibrated",
+    },
+    {
+      label: "Device Health",
+      value: backendReachable ? (systemStatus?.device_health ?? "N/A") : "OFFLINE",
+    },
+  ];
+
   return (
     <div className="space-y-4">
       <section className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-4 shadow-sm">
@@ -13,19 +117,16 @@ export function ModuleHealthPanel() {
         </div>
 
         <div className="space-y-2">
-          {MODULE_HEALTH_ITEMS.map((item) => (
+          {modules.map((item) => (
             <div
               key={item.name}
-              className="flex items-center justify-between rounded-md border border-slate-800/80 bg-[#090f1d] px-3 py-2 text-xs"
+              className="flex items-center justify-between gap-2 rounded-md border border-slate-800/80 bg-[#090f1d] px-3 py-2 text-xs"
             >
-              <div>
+              <div className="min-w-0">
                 <div className="font-medium text-slate-100">{item.name}</div>
-                <div className="text-[11px] text-slate-400">{item.detail}</div>
+                <div className="truncate text-[11px] text-slate-400">{item.detail}</div>
               </div>
-              <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                <CheckCircle2 className="h-3 w-3" />
-                {item.status}
-              </span>
+              <StatusBadge status={item.status} />
             </div>
           ))}
         </div>
@@ -40,13 +141,13 @@ export function ModuleHealthPanel() {
         </div>
 
         <div className="grid grid-cols-2 gap-2 text-xs">
-          {SYSTEM_DETAILS.map((d) => (
+          {details.map((d) => (
             <div
               key={d.label}
               className="rounded-md border border-slate-800/80 bg-[#090f1d] px-3 py-2"
             >
               <div className="text-[11px] text-slate-400">{d.label}</div>
-              <div className="mt-0.5 font-mono font-medium text-slate-100">
+              <div className="mt-0.5 truncate font-mono font-medium text-slate-100">
                 {d.value}
               </div>
             </div>
