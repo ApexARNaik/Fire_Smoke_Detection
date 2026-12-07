@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
-import { Activity, AlertTriangle, Radio, ShieldAlert } from "lucide-react";
+import { Activity, Flame, LayoutDashboard, Presentation, Radio } from "lucide-react";
 import type { DetectionState } from "../types/api";
 
 interface HeaderProps {
   connected: boolean;
-  cameraAvailable: boolean;
-  simulationActive: boolean;
   detectionState: DetectionState;
-  backendReachable: boolean;
+  activeRoute: "main" | "presentation";
+  onNavigate: (route: "main" | "presentation") => void;
 }
 
 const stateBadgeClasses: Record<DetectionState, string> = {
@@ -19,68 +18,101 @@ const stateBadgeClasses: Record<DetectionState, string> = {
 
 export function Header({
   connected,
-  cameraAvailable,
-  simulationActive,
   detectionState,
-  backendReachable,
+  activeRoute,
+  onNavigate,
 }: HeaderProps) {
-  const [now, setNow] = useState(() => new Date().toLocaleTimeString());
+  const [now, setNow] = useState(() =>
+    new Date().toLocaleString([], {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+  );
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date().toLocaleTimeString()), 1000);
+    const id = setInterval(
+      () =>
+        setNow(
+          new Date().toLocaleString([], {
+            month: "short",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+          })
+        ),
+      1000
+    );
     return () => clearInterval(id);
   }, []);
 
   return (
-    <header className="border-b border-slate-800 bg-slate-900/90 px-4 py-3">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
+    <header className="border-b border-slate-800/90 bg-[#0b1220]/95 px-5 py-3 shadow-sm">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <ShieldAlert className="h-6 w-6 text-amber-400" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-500/30 bg-orange-500/15">
+            <Flame className="h-5 w-5 text-orange-400" />
+          </div>
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-slate-100">
+            <h1 className="text-base font-semibold tracking-tight text-slate-50">
               Fire &amp; Smoke Detection System
             </h1>
             <p className="text-xs text-slate-400">
-              Academic Prototype &middot; ESP32-CAM + MQ-2 Sensor Fusion
+              Hybrid ESP32-CAM + Sensor Monitoring Dashboard
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          {simulationActive && (
-            <span className="inline-flex items-center gap-1.5 rounded border border-cyan-500/50 bg-cyan-500/15 px-2.5 py-1 font-semibold uppercase tracking-wide text-cyan-300">
-              <AlertTriangle className="h-3.5 w-3.5" />
-              Simulation Active
-            </span>
-          )}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="mr-1 inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+            <button
+              type="button"
+              onClick={() => onNavigate("main")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeRoute === "main"
+                  ? "bg-slate-800 text-slate-100"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              Operations
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate("presentation")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                activeRoute === "presentation"
+                  ? "bg-sky-600/25 text-sky-300"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Presentation className="h-3.5 w-3.5" />
+              Presentation
+            </button>
+          </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-medium ${
-              !backendReachable
-                ? "border-red-500/40 bg-red-500/15 text-red-300"
-                : connected || (simulationActive && cameraAvailable)
-                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                  : "border-slate-700 bg-slate-800 text-slate-300"
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium ${
+              connected
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                : "border-slate-700 bg-slate-800 text-slate-300"
             }`}
           >
             <Radio className="h-3.5 w-3.5" />
-            {!backendReachable
-              ? "Backend Offline"
-              : simulationActive
-                ? "Simulated Stream"
-                : connected
-                  ? "ESP32 Connected"
-                  : "Device Disconnected"}
+            {connected ? "COM9 · Connected" : "Standby"}
           </span>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 font-semibold ${stateBadgeClasses[detectionState]}`}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-semibold ${stateBadgeClasses[detectionState]}`}
           >
             <Activity className="h-3.5 w-3.5" />
-            State: {detectionState}
+            System: {detectionState}
           </span>
 
-          <span className="rounded border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-slate-300">
+          <span className="rounded-md border border-slate-800 bg-slate-950 px-2.5 py-1 font-mono text-slate-300">
             {now}
           </span>
         </div>
