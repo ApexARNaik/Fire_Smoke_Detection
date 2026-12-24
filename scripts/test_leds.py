@@ -1,4 +1,4 @@
-"""
+r"""
 Standalone diagnostic script to test the three physical ESP32-CAM status LEDs
 and the 5-second laptop communication watchdog over UART.
 

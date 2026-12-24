@@ -66,6 +66,10 @@ export interface DetectionsLatestResponse {
   inference_latency_ms: number | null;
   timestamp: string | null;
   simulation_active: boolean;
+  inference_valid?: boolean;
+  inference_fresh?: boolean;
+  last_successful_inference_at?: string | null;
+  inference_failure_reason?: string | null;
 }
 
 export interface SystemStatusResponse {
@@ -77,7 +81,15 @@ export interface SystemStatusResponse {
   alarm_reason: string;
   camera_fps: number;
   inference_fps: number;
+  capture_interval_s?: number;
+  frame_age_s?: number | null;
+  image_stale?: boolean;
+  sync_errors?: number;
+  duplicate_frames?: number;
   model_available: boolean;
+  inference_valid?: boolean;
+  inference_fresh?: boolean;
+  inference_failure_reason?: string | null;
   sensor_calibrated: boolean;
   simulation_active: boolean;
   last_transition_at: string | null;

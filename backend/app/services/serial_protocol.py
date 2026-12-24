@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import time
 from typing import Callable, Optional, Tuple
 import cv2
 import numpy as np
@@ -7,6 +8,22 @@ MAX_JPEG_SIZE_BYTES = 512 * 1024  # 512 KB
 MIN_ADC_VALUE = 0
 MAX_ADC_VALUE = 4095
 MAX_HEADER_LINE_BYTES = 512
+
+# Known ASCII startup / diagnostic prefixes emitted by ESP32-CAM setup()
+STARTUP_PREFIXES = (
+    "READY",
+    "====",
+    "FIRE AND SMOKE",
+    "GC2145",
+    "PSRAM:",
+    "Initializing",
+    "SENSOR_PID:",
+    "CAMERA_CLOCK:",
+    "RESOLUTION:",
+    "PIXEL_FORMAT:",
+    "JPEG_MODE:",
+    "PONG",
+)
 
 
 class SerialProtocolError(Exception):
@@ -28,12 +45,16 @@ class ParsedFrame:
     image_bgr: np.ndarray
 
 
+def is_startup_or_diag_line(text: str) -> bool:
+    return any(text.startswith(prefix) for prefix in STARTUP_PREFIXES)
+
+
 def parse_header_line(raw_line: bytes) -> Tuple[str, Optional[FrameHeader]]:
     """
     Parse a single newline-terminated ASCII header line.
 
     Returns:
-        ("READY", None) for READY
+        ("READY", None) for READY / startup diagnostic lines
         ("ERR", None) for ERR,...
         ("FRAME", FrameHeader) for valid FRAME,<id>,<size>,<mq2>,<uptime>
     Raises:
@@ -48,9 +69,9 @@ def parse_header_line(raw_line: bytes) -> Tuple[str, Optional[FrameHeader]]:
         raise SerialProtocolError(f"Non-ASCII header bytes: {exc}") from exc
 
     if not text:
-        raise SerialProtocolError("Blank header line")
+        return "READY", None
 
-    if text == "READY":
+    if is_startup_or_diag_line(text):
         return "READY", None
 
     if text.startswith("ERR,"):
@@ -95,12 +116,24 @@ def parse_header_line(raw_line: bytes) -> Tuple[str, Optional[FrameHeader]]:
     )
 
 
+def validate_jpeg_markers(jpeg_bytes: bytes) -> None:
+    """Verify JPEG SOI (FFD8) and EOI (FFD9) markers."""
+    if len(jpeg_bytes) < 4:
+        raise SerialProtocolError(f"JPEG payload too short ({len(jpeg_bytes)} bytes)")
+    if jpeg_bytes[0:2] != b"\xff\xd8":
+        raise SerialProtocolError("Missing JPEG SOI marker (0xFFD8)")
+    if jpeg_bytes[-2:] != b"\xff\xd9":
+        raise SerialProtocolError("Missing JPEG EOI marker (0xFFD9)")
+
+
 def decode_and_validate_jpeg(jpeg_bytes: bytes, expected_size: int) -> np.ndarray:
-    """Validate exact byte length and decode JPEG using OpenCV imdecode."""
+    """Validate exact byte length, JPEG SOI/EOI markers, and decode using OpenCV imdecode."""
     if len(jpeg_bytes) != expected_size:
         raise SerialProtocolError(
             f"Incomplete JPEG payload: expected {expected_size} bytes, got {len(jpeg_bytes)}"
         )
+
+    validate_jpeg_markers(jpeg_bytes)
 
     buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
     img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
@@ -111,8 +144,8 @@ def decode_and_validate_jpeg(jpeg_bytes: bytes, expected_size: int) -> np.ndarra
 
 def read_line_raw(read_byte_fn: Callable[[int], bytes], max_bytes: int = MAX_HEADER_LINE_BYTES) -> bytes:
     """
-    Read bytes one by one (or from buffered reader) until '\\n' without
-    consuming any bytes past the newline (preserving binary JPEG payload).
+    Read bytes one by one until '\\n' without consuming any bytes past the newline
+    (preserving binary JPEG payload).
     """
     buf = bytearray()
     while len(buf) < max_bytes:
@@ -144,11 +177,11 @@ def read_exact_bytes(read_fn: Callable[[int], bytes], size: int) -> bytes:
 def read_frame_packet(
     read_byte_fn: Callable[[int], bytes],
     read_fn: Callable[[int], bytes],
-    max_startup_messages: int = 5,
+    max_startup_messages: int = 20,
 ) -> Tuple[str, Optional[ParsedFrame]]:
     """
     Read one complete protocol response after sending 'C'.
-    Skips up to `max_startup_messages` READY lines if the ESP32 just booted.
+    Skips up to `max_startup_messages` READY/startup lines if the ESP32 just booted.
     Returns ("FRAME", ParsedFrame) or ("ERR", None).
     """
     for _ in range(max_startup_messages):
@@ -163,4 +196,33 @@ def read_frame_packet(
         image_bgr = decode_and_validate_jpeg(jpeg_bytes, header.jpeg_size)
         return "FRAME", ParsedFrame(header=header, jpeg_bytes=jpeg_bytes, image_bgr=image_bgr)
 
-    raise SerialProtocolError("Exceeded maximum READY messages without FRAME")
+    raise SerialProtocolError("Exceeded maximum startup/READY messages without FRAME")
+
+
+def resync_serial_stream(
+    write_fn: Callable[[bytes], int],
+    read_fn: Callable[[int], bytes],
+    drain_fn: Callable[[], None],
+    settle_s: float = 0.2,
+    max_scan_bytes: int = 4096,
+) -> bool:
+    """
+    Bounded recovery procedure after a protocol error:
+    1. Wait briefly for any in-flight ESP32 JPEG bytes to finish arriving.
+    2. Drain the input buffer.
+    3. Send 'P' and scan up to `max_scan_bytes` for 'PONG\\n'.
+    """
+    if settle_s > 0:
+        time.sleep(settle_s)
+    drain_fn()
+    write_fn(b"P")
+
+    buf = bytearray()
+    while len(buf) < max_scan_bytes:
+        chunk = read_fn(1)
+        if not chunk:
+            return False
+        buf.extend(chunk)
+        if buf.endswith(b"PONG\n") or buf.endswith(b"PONG\r\n"):
+            return True
+    return False

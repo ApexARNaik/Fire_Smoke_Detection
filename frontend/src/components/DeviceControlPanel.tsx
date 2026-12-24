@@ -127,6 +127,20 @@ export function DeviceControlPanel({
     }
   };
 
+  const handleAcknowledgeAlarm = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await api.acknowledgeAlarm();
+      setFeedback(res.message);
+      await onActionDone();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Acknowledge failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const portOptions = Array.from(
     new Set([selectedPort, ...ports.map((p) => p.device)].filter(Boolean))
   );
@@ -262,6 +276,17 @@ export function DeviceControlPanel({
             <Volume2 className="h-3.5 w-3.5" />
             Test Alarm
           </button>
+
+          {systemStatus?.alarm_status === "ALARM" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleAcknowledgeAlarm}
+              className="inline-flex items-center gap-1.5 rounded border border-red-500/50 bg-red-600/80 px-3 py-1.5 font-medium text-white hover:bg-red-500 disabled:opacity-50"
+            >
+              Acknowledge / Clear Alarm
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

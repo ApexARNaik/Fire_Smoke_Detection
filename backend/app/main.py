@@ -44,6 +44,7 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         port=settings.serial_port,
         baudrate=settings.serial_baudrate,
         timeout_s=settings.serial_timeout_s,
+        capture_interval_s=settings.capture_interval_s,
         simulation_mode=sim_mode,
     )
 
@@ -72,6 +73,7 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         db=db,
         fire_alarm_confidence=settings.fusion_fire_alarm_confidence,
         persistence_seconds=settings.fusion_persistence_seconds,
+        alarm_auto_clear_seconds=settings.alarm_auto_clear_seconds,
     )
     fusion_service.attach_services(
         serial_service=serial_service,
@@ -88,8 +90,10 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         "mq2_rolling_window": settings.mq2_rolling_window,
         "serial_port": settings.serial_port,
         "serial_baudrate": settings.serial_baudrate,
+        "capture_interval_s": settings.capture_interval_s,
         "simulation_mode": sim_mode,
         "alarm_enabled": settings.alarm_enabled,
+        "alarm_auto_clear_seconds": settings.alarm_auto_clear_seconds,
     }
 
     @asynccontextmanager

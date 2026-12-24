@@ -134,8 +134,12 @@ export function App() {
               backendReachable={backendReachable}
               serialConnected={serialConnected}
               cameraAvailable={cameraAvailable}
+              imageStale={Boolean(systemStatus?.image_stale ?? true)}
               frameId={!mq2Stale ? (telemetry?.frame_id ?? null) : null}
+              frameAgeS={systemStatus?.frame_age_s ?? null}
+              captureTimestamp={telemetry?.host_timestamp ?? null}
               fps={systemStatus?.camera_fps ?? null}
+              captureIntervalS={systemStatus?.capture_interval_s ?? 1.0}
               inferenceLatencyMs={detections?.inference_latency_ms ?? null}
               modelAvailable={modelAvailable}
               modelStatusLabel={detections?.model_status ?? "Model Not Loaded"}

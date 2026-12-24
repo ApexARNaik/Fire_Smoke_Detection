@@ -26,8 +26,8 @@ def extract_fire_class_ids(class_names: Dict[int, str]) -> List[int]:
 class InferenceService:
     """
     Modular Ultralytics YOLO fire-only inference service.
-    Consumes only the latest frame from SerialAcquisitionService.
-    Excludes visual smoke predictions completely.
+    Performs inference once per newly acquired frame (never re-runs on the same frame).
+    Tracks model_loaded, last_inference_valid, last_successful_inference_at, and failure_reason separately.
     """
 
     def __init__(
@@ -52,16 +52,20 @@ class InferenceService:
         self._fire_class_ids: List[int] = []
 
         self._latest_detections: List[DetectionBox] = []
-        self._fire_confidence = 0.0
+        self._fire_confidence: float = 0.0
         self._latest_frame_id: Optional[int] = None
         self._latest_latency_ms: Optional[float] = None
         self._latest_timestamp: Optional[str] = None
         self._latest_annotated_jpeg: Optional[bytes] = None
         self._inference_timestamps: Deque[float] = deque(maxlen=30)
         self._inference_seq = 0
+
+        # Separate runtime health tracking
+        self._last_inference_valid = False
+        self._last_successful_inference_at: Optional[str] = None
         self._last_error: Optional[str] = None
 
-        self._last_processed_key: Optional[Tuple[str, int]] = None
+        self._last_processed_key: Optional[Tuple[str, int, str]] = None
 
     def load_model(self) -> Tuple[bool, str]:
         if not self._model_path.exists():
@@ -69,6 +73,7 @@ class InferenceService:
                 self._model = None
                 self._model_available = False
                 self._fire_class_ids = []
+                self._last_inference_valid = False
                 self._model_status = f"Model Not Loaded ({self._model_path.name} missing)"
             return False, self._model_status
 
@@ -90,6 +95,7 @@ class InferenceService:
                     self._model_available = False
                     self._class_names = parsed_names
                     self._fire_class_ids = []
+                    self._last_inference_valid = False
                     self._model_status = (
                         f"Model Incompatible: no fire/flame classes in {list(parsed_names.values())}"
                     )
@@ -112,6 +118,7 @@ class InferenceService:
                 self._model = None
                 self._model_available = False
                 self._fire_class_ids = []
+                self._last_inference_valid = False
                 self._model_status = f"Model Load Failed: {exc}"
             return False, self._model_status
 
@@ -128,6 +135,7 @@ class InferenceService:
             self._latest_latency_ms = None
             self._latest_timestamp = None
             self._latest_annotated_jpeg = None
+            self._last_inference_valid = False
             self._inference_timestamps.clear()
             self._last_processed_key = None
 
@@ -156,7 +164,8 @@ class InferenceService:
                 time.sleep(0.05)
                 continue
 
-            key = (packet.source_mode, packet.frame_id)
+            # Key includes host_timestamp so device reset with same frame_id still runs once
+            key = (packet.source_mode, packet.frame_id, packet.host_timestamp)
             if key == self._last_processed_key:
                 time.sleep(0.02)
                 continue
@@ -182,6 +191,7 @@ class InferenceService:
                 self._latest_latency_ms = None
                 self._latest_timestamp = packet.host_timestamp
                 self._latest_annotated_jpeg = packet.jpeg_bytes
+                self._last_inference_valid = False
             return
 
         detections: List[DetectionBox] = []
@@ -199,6 +209,7 @@ class InferenceService:
             )
             latency_ms = (time.perf_counter() - t0) * 1000.0
         except Exception as exc:
+            # Do NOT fabricate zero-confidence negative prediction on inference error
             with self._lock:
                 self._latest_detections = []
                 self._fire_confidence = 0.0
@@ -206,7 +217,8 @@ class InferenceService:
                 self._latest_latency_ms = None
                 self._latest_timestamp = packet.host_timestamp
                 self._latest_annotated_jpeg = packet.jpeg_bytes
-                self._last_error = f"Inference failed: {exc}"
+                self._last_inference_valid = False
+                self._last_error = f"Inference runtime error: {exc}"
             return
 
         if results:
@@ -260,10 +272,13 @@ class InferenceService:
             self._latest_annotated_jpeg = jpeg_out
             self._inference_timestamps.append(now_mono)
             self._inference_seq += 1
+            self._last_inference_valid = True
+            self._last_successful_inference_at = packet.host_timestamp
             self._last_error = None
 
     def get_latest_detections(self) -> dict:
-        cam_ok = self._serial_service.get_status()["camera_available"]
+        cam_status = self._serial_service.get_status()
+        cam_ok = cam_status["camera_available"]
         with self._lock:
             if not cam_ok:
                 return {
@@ -277,6 +292,10 @@ class InferenceService:
                     "inference_fps": 0.0,
                     "timestamp": None,
                     "inference_seq": self._inference_seq,
+                    "inference_valid": False,
+                    "inference_fresh": False,
+                    "last_successful_inference_at": self._last_successful_inference_at,
+                    "inference_failure_reason": self._last_error,
                 }
             fps = 0.0
             if len(self._inference_timestamps) >= 2:
@@ -294,6 +313,10 @@ class InferenceService:
                 "inference_fps": round(fps, 2),
                 "timestamp": self._latest_timestamp,
                 "inference_seq": self._inference_seq,
+                "inference_valid": self._last_inference_valid,
+                "inference_fresh": self._last_inference_valid and not cam_status.get("image_stale", False),
+                "last_successful_inference_at": self._last_successful_inference_at,
+                "inference_failure_reason": self._last_error,
             }
 
     def get_latest_jpeg(self) -> Optional[bytes]:

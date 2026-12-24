@@ -5,7 +5,7 @@ from typing import Optional
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.config import settings
@@ -123,6 +123,10 @@ def get_detections_latest(request: Request):
         inference_latency_ms=det["inference_latency_ms"],
         timestamp=det["timestamp"],
         simulation_active=ctx.serial_service.is_simulation_active(),
+        inference_valid=det.get("inference_valid", False),
+        inference_fresh=det.get("inference_fresh", False),
+        last_successful_inference_at=det.get("last_successful_inference_at"),
+        inference_failure_reason=det.get("inference_failure_reason"),
     )
 
 
@@ -140,7 +144,15 @@ def get_system_status(request: Request):
         alarm_reason=fusion.alarm_reason,
         camera_fps=serial_status["camera_fps"],
         inference_fps=det["inference_fps"],
+        capture_interval_s=serial_status["capture_interval_s"],
+        frame_age_s=serial_status["frame_age_s"],
+        image_stale=serial_status["image_stale"],
+        sync_errors=serial_status["sync_errors"],
+        duplicate_frames=serial_status["duplicate_frames"],
         model_available=det["model_available"],
+        inference_valid=det.get("inference_valid", False),
+        inference_fresh=det.get("inference_fresh", False),
+        inference_failure_reason=det.get("inference_failure_reason"),
         sensor_calibrated=sensor_snap["calibrated"],
         simulation_active=serial_status["simulation_active"],
         last_transition_at=fusion.last_transition_at,
@@ -154,6 +166,13 @@ def get_system_status(request: Request):
         alarm_simulation_suppressed=alarm_status["simulation_suppressed"],
         alarm_last_error=alarm_status["last_error"],
     )
+
+
+@router.post("/alarm/acknowledge", response_model=ActionResponse)
+def acknowledge_alarm(request: Request):
+    ctx = _get_state(request)
+    ok, msg = ctx.fusion_service.acknowledge_alarm()
+    return ActionResponse(success=ok, message=msg)
 
 
 @router.post("/alarm/mute", response_model=ActionResponse)
@@ -179,6 +198,23 @@ def _make_placeholder_jpeg(message: str = "NO CAMERA SIGNAL") -> bytes:
     cv2.putText(img, message, (48, 125), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (120, 130, 145), 2)
     _, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
     return enc.tobytes()
+
+
+@router.get("/video/latest")
+def get_latest_image(request: Request):
+    """Return the most recent valid JPEG image without triggering a new capture."""
+    ctx = _get_state(request)
+    jpeg = ctx.inference_service.get_latest_jpeg()
+    if not jpeg:
+        raise HTTPException(status_code=404, detail="No valid camera image available")
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={
+            "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+            "Pragma": "no-cache",
+        },
+    )
 
 
 @router.get("/video/stream")
@@ -272,5 +308,13 @@ def update_config(payload: ConfigUpdateRequest, request: Request):
 
     if "alarm_enabled" in data:
         ctx.alarm_service.set_enabled(bool(data["alarm_enabled"]))
+
+    if "capture_interval_s" in data:
+        ctx.serial_service.set_capture_interval(float(data["capture_interval_s"]))
+
+    if "alarm_auto_clear_seconds" in data:
+        ctx.fusion_service.update_config(
+            alarm_auto_clear_seconds=float(data["alarm_auto_clear_seconds"])
+        )
 
     return ConfigSchema(**ctx.runtime_config)

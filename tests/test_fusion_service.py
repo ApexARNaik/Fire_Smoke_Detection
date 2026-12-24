@@ -185,7 +185,7 @@ def test_persistence_requires_fresh_inference_and_alarm_logging(tmp_path: Path):
     assert r4.alarm_status == "ALARM"
     assert r4.detection_state == "ALARM"
 
-    # 5. Camera disconnect invalidates stale detections
+    # 5. Camera & serial disconnect STILL preserves confirmed active alarm until acknowledged
     r5 = fusion.evaluate(
         camera_available=False,
         serial_connected=False,
@@ -193,16 +193,41 @@ def test_persistence_requires_fresh_inference_and_alarm_logging(tmp_path: Path):
         sensor_stale=True,
         sensor_calibrated=True,
         model_available=True,
-        fire_confidence=0.85,
-        mq2_anomaly=True,
-        mq2_raw=840,
-        frame_id=5,
+        fire_confidence=0.0,
+        mq2_anomaly=False,
+        mq2_raw=None,
+        frame_id=None,
         latest_jpeg=None,
         inference_seq=5,
     )
     assert r5.device_health == "FAULT"
-    assert r5.alarm_status == "NONE"
-    assert r5.detection_state == "FAULT"
+    assert r5.alarm_status == "ALARM"
+    assert r5.detection_state == "ALARM"
+
+    # 6. Explicit acknowledgement clears the confirmed alarm
+    ok_ack, _ = fusion.acknowledge_alarm()
+    assert ok_ack is True
+    assert fusion.get_latest_evaluation().alarm_status == "NONE"
+
+    # 7. Inference runtime failure reports DEGRADED/FAULT, never NORMAL
+    r_inf_fail = fusion.evaluate(
+        camera_available=True,
+        serial_connected=True,
+        simulation_active=False,
+        sensor_stale=False,
+        sensor_calibrated=True,
+        model_available=True,
+        inference_valid=False,
+        inference_failure_reason="Inference runtime error: boom",
+        fire_confidence=0.0,
+        mq2_anomaly=False,
+        mq2_raw=420,
+        frame_id=6,
+        latest_jpeg=None,
+        inference_seq=5,
+    )
+    assert r_inf_fail.device_health == "DEGRADED"
+    assert r_inf_fail.detection_state == "FAULT"
 
     events, total = db.get_events()
     assert total >= 3

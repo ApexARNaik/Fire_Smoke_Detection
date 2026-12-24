@@ -8,7 +8,7 @@ Academic prototype for real-time fire and smoke detection combining computer vis
 
 - **Hardware:** AI-Thinker ESP32-CAM (`GC2145` sensor, `160×120` `FRAMESIZE_QQVGA`, `10 MHz` XCLK, `RGB565` capture with `frame2jpg` software JPEG encoding) + MQ-2 gas/smoke sensor on `GPIO14` (`ADC2_CH6`, 12-bit, `ADC_11db` attenuation via voltage divider) + 3 active-HIGH status LEDs + FTDI YP-05 USB-to-TTL programmer. Wi-Fi is never initialized so `ADC2` remains available. No physical buzzer is used (`GPIO13` is reserved for upcoming DHT11 integration).
 - **Serial Protocol (`921600 8N1`):**
-  - Capture & Diagnostics: `C` → `FRAME,<frame_id>,<jpeg_size>,<mq2_raw>,<uptime_ms>\n` + `<jpeg_size>` raw JPEG bytes; `T` (diagnostics); `D` (capture self-test).
+  - Capture & Diagnostics: `C` → `FRAME,<frame_id>,<jpeg_size>,<mq2_raw>,<uptime_ms>\n` + `<jpeg_size>` raw JPEG bytes (default `CAPTURE_INTERVAL_S=1.0`, one still image per second); `P` → `PONG\n` (protocol resynchronization); `T` (diagnostics); `D` (capture self-test).
   - LED State Commands (single-byte, silent): `G` (`NORMAL`, Green ON), `Y` (`SUSPECT`, Yellow ON), `R` (`ALARM`, Red ON), `F` (`FAULT/DEGRADED`, Yellow blinking).
   - Watchdog: ESP32-CAM defaults to `FAULT` on startup and enters `FAULT` blinking if no LED state command arrives within 5 seconds (preserving an active `ALARM` Red LED if one was active).
 - **Laptop Audible Alarm:** Uses Python's built-in Windows `winsound` module to play a repeating asynchronous system alert through the laptop speakers when `alarm_status == "ALARM"` (suppressed in simulation mode by default, with mute and test controls in the dashboard).
@@ -88,9 +88,10 @@ Open the dashboard at: `http://localhost:5173`
 ### 6. Connect Actual Hardware
 
 1. Flash `Fire_Smoke_CAM\Fire_Smoke_CAM.ino` (synchronized copy in `firmware\esp32_cam_serial\esp32_cam_serial.ino`) to the AI-Thinker ESP32-CAM via the FTDI YP-05 programmer.
-2. Verify the serial link and physical status LEDs directly before starting the dashboard:
+2. Verify the serial link (10 images and extended 60-image run at 1.0 s intervals) and physical status LEDs directly before starting the dashboard:
    ```powershell
-   .\backend\.venv\Scripts\python.exe scripts\live_serial_test.py --port COM9 --baud 921600 --frames 10
+   .\backend\.venv\Scripts\python.exe scripts\live_serial_test.py --port COM9 --baud 921600 --frames 10 --interval 1.0
+   .\backend\.venv\Scripts\python.exe scripts\live_serial_test.py --port COM9 --baud 921600 --frames 60 --interval 1.0
    .\backend\.venv\Scripts\python.exe scripts\test_leds.py --port COM9 --baud 921600
    .\backend\.venv\Scripts\python.exe scripts\test_leds.py --port COM9 --watchdog
    ```

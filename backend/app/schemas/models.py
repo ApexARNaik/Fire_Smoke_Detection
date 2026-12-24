@@ -76,6 +76,10 @@ class DetectionsLatestResponse(BaseModel):
     inference_latency_ms: Optional[float] = None
     timestamp: Optional[str] = None
     simulation_active: bool
+    inference_valid: bool = False
+    inference_fresh: bool = False
+    last_successful_inference_at: Optional[str] = None
+    inference_failure_reason: Optional[str] = None
 
 
 class SystemStatusResponse(BaseModel):
@@ -87,7 +91,15 @@ class SystemStatusResponse(BaseModel):
     alarm_reason: str
     camera_fps: float
     inference_fps: float
+    capture_interval_s: float = 1.0
+    frame_age_s: Optional[float] = None
+    image_stale: bool = True
+    sync_errors: int = 0
+    duplicate_frames: int = 0
     model_available: bool
+    inference_valid: bool = False
+    inference_fresh: bool = False
+    inference_failure_reason: Optional[str] = None
     sensor_calibrated: bool
     simulation_active: bool
     last_transition_at: Optional[str] = None
@@ -145,8 +157,10 @@ class ConfigSchema(BaseModel):
     mq2_rolling_window: int
     serial_port: str
     serial_baudrate: int
+    capture_interval_s: float = 1.0
     simulation_mode: bool
     alarm_enabled: bool = True
+    alarm_auto_clear_seconds: float = 0.0
     unvalidated_defaults_notice: str = (
         "Thresholds are unvalidated academic prototype defaults; calibrate before use."
     )
@@ -160,5 +174,7 @@ class ConfigUpdateRequest(BaseModel):
     mq2_rolling_window: Optional[int] = Field(default=None, ge=1, le=100)
     serial_port: Optional[str] = Field(default=None, min_length=1)
     serial_baudrate: Optional[int] = Field(default=None, ge=9600, le=4000000)
+    capture_interval_s: Optional[float] = Field(default=None, ge=0.2, le=60.0)
     simulation_mode: Optional[bool] = None
     alarm_enabled: Optional[bool] = None
+    alarm_auto_clear_seconds: Optional[float] = Field(default=None, ge=0.0, le=300.0)

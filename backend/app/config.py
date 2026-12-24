@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     serial_port: str = Field(default="COM9", description="ESP32-CAM COM port")
     serial_baudrate: int = Field(default=921600, description="UART baud rate")
     serial_timeout_s: float = Field(default=2.0, description="Serial read timeout in seconds")
+    capture_interval_s: float = Field(
+        default=1.0,
+        ge=0.2,
+        le=60.0,
+        description="Periodic still-image capture interval in seconds",
+    )
 
     # Simulation mode
     simulation_mode: bool = Field(
@@ -66,6 +72,12 @@ class Settings(BaseSettings):
     alarm_allow_in_simulation: bool = Field(
         default=False,
         description="Suppress audible alarm during simulation mode by default",
+    )
+    alarm_auto_clear_seconds: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=300.0,
+        description="0 = require explicit acknowledgement; >0 = auto-clear after sustained valid negative evidence",
     )
 
     # Storage

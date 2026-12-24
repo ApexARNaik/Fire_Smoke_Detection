@@ -12,6 +12,7 @@ from app.services.serial_protocol import (  # noqa: E402
     SerialProtocolError,
     parse_header_line,
     read_frame_packet,
+    resync_serial_stream,
 )
 
 
@@ -96,3 +97,52 @@ def test_reject_corrupt_jpeg_payload():
 
     with pytest.raises(SerialProtocolError):
         read_frame_packet(stream.read_byte, stream.read)
+
+
+def test_startup_banner_lines_skipped_and_truncated_jpeg_rejected():
+    jpeg = _make_valid_jpeg()
+    banner = (
+        b"============================\n"
+        b"FIRE AND SMOKE DETECTION\n"
+        b"PSRAM: FOUND\n"
+        b"SENSOR_PID: 0x2145\n"
+        b"READY\n"
+    )
+    header = f"FRAME,1,{len(jpeg)},410,2000\n".encode("ascii")
+    stream = FragmentedStream(banner + header + jpeg, max_chunk=9)
+    kind, parsed = read_frame_packet(stream.read_byte, stream.read)
+    assert kind == "FRAME"
+    assert parsed is not None
+    assert parsed.header.frame_id == 1
+
+    # Truncated JPEG (missing EOI) rejected
+    truncated = jpeg[:-2]
+    bad_header = f"FRAME,2,{len(truncated)},410,3000\n".encode("ascii")
+    bad_stream = FragmentedStream(bad_header + truncated, max_chunk=9)
+    with pytest.raises(SerialProtocolError):
+        read_frame_packet(bad_stream.read_byte, bad_stream.read)
+
+
+def test_resync_serial_stream_recovers_with_pong():
+    rx = bytearray(b"\xff\x80garbage_binary_tail")
+    writes = []
+
+    def write_fn(b: bytes) -> int:
+        writes.append(b)
+        if b == b"P":
+            rx.extend(b"PONG\n")
+        return len(b)
+
+    def read_fn(n: int) -> bytes:
+        if not rx:
+            return b""
+        chunk = bytes(rx[:n])
+        del rx[:n]
+        return chunk
+
+    def drain_fn() -> None:
+        rx.clear()
+
+    ok = resync_serial_stream(write_fn, read_fn, drain_fn, settle_s=0.0)
+    assert ok is True
+    assert writes == [b"P"]

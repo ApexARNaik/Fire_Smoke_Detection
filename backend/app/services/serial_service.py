@@ -4,7 +4,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Callable, Deque, List, Optional
+from typing import Callable, Deque, Optional, List
 
 import cv2
 import numpy as np
@@ -15,6 +15,7 @@ from app.schemas.models import SerialPortInfo
 from app.services.serial_protocol import (
     SerialProtocolError,
     read_frame_packet,
+    resync_serial_stream,
 )
 
 
@@ -58,7 +59,9 @@ class FramePacket:
 class SerialAcquisitionService:
     """
     Dedicated serial acquisition service owning the single COM port.
-    Runs its own acquisition thread independent of AI inference and HTTP handlers.
+    Acquires one still image per `capture_interval_s` (default 1.0s) using
+    monotonic scheduling without burst catch-up, while maintaining an
+    independent ~1.0s LED heartbeat between camera transactions.
     """
 
     def __init__(
@@ -66,12 +69,14 @@ class SerialAcquisitionService:
         port: str = "COM9",
         baudrate: int = 921600,
         timeout_s: float = 2.0,
+        capture_interval_s: float = 1.0,
         simulation_mode: bool = False,
         on_frame_callback: Optional[Callable[[FramePacket], None]] = None,
     ) -> None:
         self._port = port
         self._baudrate = baudrate
         self._timeout_s = timeout_s
+        self._capture_interval_s = max(0.2, float(capture_interval_s))
         self._simulation_mode = simulation_mode
         self._on_frame_callback = on_frame_callback
 
@@ -89,7 +94,14 @@ class SerialAcquisitionService:
         self._received_frames = 0
         self._dropped_frames = 0
         self._invalid_frames = 0
+        self._duplicate_frames = 0
+        self._device_resets = 0
+        self._sync_errors = 0
+        self._last_hw_frame_id: Optional[int] = None
         self._frame_timestamps: Deque[float] = deque(maxlen=30)
+
+        # Monotonic scheduling for periodic still-image capture
+        self._next_capture_monotonic: float = 0.0
 
         # LED command & heartbeat state (sole COM port owner serializes writes)
         self._led_heartbeat_interval_s = 1.0
@@ -106,6 +118,10 @@ class SerialAcquisitionService:
 
     def set_on_frame_callback(self, cb: Callable[[FramePacket], None]) -> None:
         self._on_frame_callback = cb
+
+    def set_capture_interval(self, interval_s: float) -> None:
+        with self._data_lock:
+            self._capture_interval_s = max(0.2, float(interval_s))
 
     @staticmethod
     def list_ports() -> List[SerialPortInfo]:
@@ -141,11 +157,13 @@ class SerialAcquisitionService:
             self.disconnect()
             with self._data_lock:
                 self._last_error = None
+                self._next_capture_monotonic = 0.0
         else:
             with self._data_lock:
                 self._camera_available = False
                 self._latest_frame = None
                 self._frame_timestamps.clear()
+                self._next_capture_monotonic = 0.0
 
     def is_simulation_active(self) -> bool:
         return self._simulation_mode
@@ -173,7 +191,7 @@ class SerialAcquisitionService:
                     rtscts=False,
                     dsrdtr=False,
                 )
-                # Handle ESP32 reset when serial port opens
+                # Keep EN/IO0 stable and allow ESP32-CAM boot banner to settle
                 ser.setDTR(False)
                 ser.setRTS(False)
                 time.sleep(0.5)
@@ -183,6 +201,8 @@ class SerialAcquisitionService:
                 with self._data_lock:
                     self._connected = True
                     self._last_error = None
+                    self._last_hw_frame_id = None
+                    self._next_capture_monotonic = 0.0
                 return True, f"Connected to {self._port} @ {self._baudrate} baud"
             except Exception as exc:
                 with self._data_lock:
@@ -234,6 +254,7 @@ class SerialAcquisitionService:
             self._last_sent_led_cmd = None
             self._last_sent_led_state = "NONE"
             self._last_led_sent_monotonic = 0.0
+            self._last_hw_frame_id = None
             if not self._simulation_mode:
                 self._camera_available = False
                 self._latest_frame = None
@@ -254,21 +275,32 @@ class SerialAcquisitionService:
 
     def get_status(self) -> dict:
         with self._data_lock:
+            now_mono = time.monotonic()
             fps = 0.0
             if len(self._frame_timestamps) >= 2:
                 span = self._frame_timestamps[-1] - self._frame_timestamps[0]
                 if span > 0:
                     fps = (len(self._frame_timestamps) - 1) / span
-            # Consider camera stale if no frame in last 5 seconds
             latest_ts = self._latest_frame.host_timestamp if self._latest_frame else None
-            if self._latest_frame and (time.monotonic() - self._latest_frame.received_monotonic) > 5.0:
+            frame_age_s = (
+                round(now_mono - self._latest_frame.received_monotonic, 2)
+                if self._latest_frame
+                else None
+            )
+            stale_limit = max(5.0, self._capture_interval_s * 3.0)
+            if self._latest_frame and (now_mono - self._latest_frame.received_monotonic) > stale_limit:
                 cam_ok = False
+                image_stale = True
             else:
                 cam_ok = self._camera_available
+                image_stale = self._latest_frame is None
 
             return {
                 "serial_connected": self._connected,
                 "camera_available": cam_ok,
+                "image_stale": image_stale,
+                "frame_age_s": frame_age_s,
+                "capture_interval_s": self._capture_interval_s,
                 "simulation_active": self._simulation_mode,
                 "port": self._port,
                 "baudrate": self._baudrate,
@@ -276,6 +308,9 @@ class SerialAcquisitionService:
                 "received_frames": self._received_frames,
                 "dropped_frames": self._dropped_frames,
                 "invalid_frames": self._invalid_frames,
+                "duplicate_frames": self._duplicate_frames,
+                "device_resets": self._device_resets,
+                "sync_errors": self._sync_errors,
                 "last_error": self._last_error,
                 "latest_data_timestamp": latest_ts,
                 "commanded_led_state": (
@@ -294,19 +329,26 @@ class SerialAcquisitionService:
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            now_mono = time.monotonic()
             if self._simulation_mode:
-                self._step_simulation()
-                time.sleep(0.1)  # ~10 FPS simulation
+                if now_mono >= self._next_capture_monotonic:
+                    self._step_simulation()
+                    self._next_capture_monotonic = time.monotonic() + self._capture_interval_s
+                time.sleep(0.05)
                 continue
 
             if not self._connected or self._serial is None:
-                time.sleep(0.25)
+                time.sleep(0.1)
                 continue
 
             self._step_hardware()
+            time.sleep(0.05)
 
     def _step_hardware(self) -> None:
         should_reconnect = False
+        now_mono = time.monotonic()
+        capture_due = now_mono >= self._next_capture_monotonic
+
         with self._port_lock:
             ser = self._serial
             if ser is None or not ser.is_open:
@@ -316,10 +358,13 @@ class SerialAcquisitionService:
                 return
 
             try:
-                # Serialize LED command/heartbeat between camera transactions
+                # Independent LED heartbeat & state command between camera transactions
                 self._flush_pending_led_command_unlocked(ser)
 
-                # Request one frame
+                if not capture_due:
+                    return
+
+                # Request exactly one new image
                 ser.write(b"C")
                 ser.flush()
 
@@ -328,24 +373,38 @@ class SerialAcquisitionService:
                     read_fn=lambda n: ser.read(n),
                 )
 
+                # Schedule next capture from completion time (no burst catch-up)
+                self._next_capture_monotonic = time.monotonic() + self._capture_interval_s
+
                 if kind == "ERR" or parsed is None:
                     with self._data_lock:
                         self._dropped_frames += 1
                         self._camera_available = False
                         self._last_error = "ESP32 reported ERR,CAMERA_CAPTURE"
-                    time.sleep(0.1)
                     return
 
-                now_mono = time.monotonic()
+                rx_mono = time.monotonic()
                 now_iso = datetime.now(timezone.utc).isoformat()
+                fid = parsed.header.frame_id
+
+                with self._data_lock:
+                    if self._last_hw_frame_id is not None:
+                        if fid == self._last_hw_frame_id:
+                            self._duplicate_frames += 1
+                        elif fid < self._last_hw_frame_id:
+                            self._device_resets += 1
+                        elif fid > self._last_hw_frame_id + 1:
+                            self._dropped_frames += (fid - self._last_hw_frame_id - 1)
+                    self._last_hw_frame_id = fid
+
                 packet = FramePacket(
-                    frame_id=parsed.header.frame_id,
+                    frame_id=fid,
                     jpeg_bytes=parsed.jpeg_bytes,
                     image_bgr=parsed.image_bgr,
                     mq2_raw=parsed.header.mq2_raw,
                     uptime_ms=parsed.header.uptime_ms,
                     host_timestamp=now_iso,
-                    received_monotonic=now_mono,
+                    received_monotonic=rx_mono,
                     source_mode="hardware",
                 )
                 with self._data_lock:
@@ -353,7 +412,7 @@ class SerialAcquisitionService:
                     self._received_frames += 1
                     self._camera_available = True
                     self._last_error = None
-                    self._frame_timestamps.append(now_mono)
+                    self._frame_timestamps.append(rx_mono)
 
                 if self._on_frame_callback:
                     self._on_frame_callback(packet)
@@ -361,13 +420,18 @@ class SerialAcquisitionService:
             except SerialProtocolError as exc:
                 with self._data_lock:
                     self._invalid_frames += 1
+                    self._sync_errors += 1
                     self._last_error = str(exc)
-                # Recover by flushing any partial/corrupt bytes before next 'C'
+                # Bounded recovery: drain & ping-sync, do NOT flood 'C'
                 try:
-                    time.sleep(0.05)
-                    ser.reset_input_buffer()
+                    resync_serial_stream(
+                        write_fn=lambda b: ser.write(b),
+                        read_fn=lambda n: ser.read(n),
+                        drain_fn=ser.reset_input_buffer,
+                    )
                 except Exception:
                     pass
+                self._next_capture_monotonic = time.monotonic() + self._capture_interval_s
             except (serial.SerialException, OSError) as exc:
                 with self._data_lock:
                     self._connected = False
@@ -387,30 +451,20 @@ class SerialAcquisitionService:
         elapsed = time.monotonic() - self._sim_start_time
         uptime_ms = int(elapsed * 1000)
 
-        # Generate a 320x240 synthetic scene with clear SIMULATION watermark
-        img = np.zeros((240, 320, 3), dtype=np.uint8)
+        img = np.zeros((120, 160, 3), dtype=np.uint8)
         img[:] = (28, 32, 38)
 
-        # Draw subtle grid
-        for x in range(0, 320, 40):
-            cv2.line(img, (x, 0), (x, 240), (42, 48, 56), 1)
-        for y in range(0, 240, 40):
-            cv2.line(img, (0, y), (320, y), (42, 48, 56), 1)
-
-        # Simulate periodic gas/flame test pattern every 25s (for 6s) so dashboard can be demonstrated
         cycle = elapsed % 25.0
         base_adc = 420 + int(18 * math.sin(elapsed * 0.7)) + int((self._sim_frame_id % 7) - 3)
         if 15.0 <= cycle <= 21.0:
-            # Simulated elevated MQ-2 reading + visual warm glow
             mq2_raw = min(4095, base_adc + 380 + int(40 * math.sin(elapsed * 3.0)))
-            cv2.circle(img, (160, 145), 34, (0, 110, 255), -1)
-            cv2.circle(img, (160, 138), 20, (0, 200, 255), -1)
-            cv2.putText(img, "SIMULATED EVENT", (82, 95), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 210, 255), 1)
+            cv2.circle(img, (80, 72), 18, (0, 110, 255), -1)
+            cv2.circle(img, (80, 68), 10, (0, 200, 255), -1)
         else:
             mq2_raw = max(0, min(4095, base_adc))
 
-        cv2.putText(img, "SIMULATION MODE", (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 200, 255), 2)
-        cv2.putText(img, f"F:{self._sim_frame_id} ADC:{mq2_raw}", (8, 228), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (180, 195, 210), 1)
+        cv2.putText(img, "SIMULATION", (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 200, 255), 1)
+        cv2.putText(img, f"F:{self._sim_frame_id} ADC:{mq2_raw}", (6, 112), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (180, 195, 210), 1)
 
         ok, enc = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
         if not ok:

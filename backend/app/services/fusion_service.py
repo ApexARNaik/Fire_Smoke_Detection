@@ -25,8 +25,9 @@ class FusionEvaluation:
 class FusionService:
     """
     Configurable rule-based sensor fusion decision engine (fire-only vision + MQ-2 gas).
-    Runs continuously in an independent background worker thread so alarms and SQLite
-    events are recorded even when the dashboard is closed.
+    Maintains separate confirmed alarm state and device health so a fault never
+    silently clears an active fire alarm. Runs continuously in an independent
+    background worker thread.
     """
 
     def __init__(
@@ -34,12 +35,14 @@ class FusionService:
         db: Database,
         fire_alarm_confidence: float = 0.65,
         persistence_seconds: float = 2.0,
+        alarm_auto_clear_seconds: float = 0.0,
         poll_interval_s: float = 0.2,
     ) -> None:
         self._db = db
         self._lock = threading.Lock()
         self._fire_alarm_confidence = fire_alarm_confidence
         self._persistence_seconds = persistence_seconds
+        self._alarm_auto_clear_seconds = alarm_auto_clear_seconds
         self._poll_interval_s = poll_interval_s
 
         self._current_state: DetectionState = "FAULT"
@@ -54,6 +57,13 @@ class FusionService:
         self._fire_persist_elapsed: float = 0.0
         self._last_inference_seq: Optional[int] = None
         self._last_eval_fire_active: bool = False
+
+        # Confirmed alarm latching & sustained-negative auto-clear tracking
+        self._confirmed_alarm_active: bool = False
+        self._confirmed_alarm_reason: str = ""
+        self._negative_clear_start: Optional[float] = None
+        self._negative_clear_elapsed: float = 0.0
+        self._last_clear_seq: Optional[int] = None
 
         self._serial_service = None
         self._sensor_service = None
@@ -107,6 +117,8 @@ class FusionService:
             sensor_calibrated=sensor_snap["calibrated"],
             model_available=det["model_available"],
             model_status=det["model_status"],
+            inference_valid=det.get("inference_valid", True),
+            inference_failure_reason=det.get("inference_failure_reason"),
             fire_confidence=det["fire_confidence"],
             mq2_anomaly=sensor_snap["anomaly"],
             mq2_raw=sensor_snap["mq2_raw"],
@@ -123,6 +135,45 @@ class FusionService:
                 simulation_active=serial_status["simulation_active"],
             )
         return eval_res
+
+    def acknowledge_alarm(self) -> tuple[bool, str]:
+        """Explicitly clear a confirmed active alarm."""
+        with self._lock:
+            if not self._confirmed_alarm_active:
+                return False, "No active confirmed alarm to clear."
+            self._confirmed_alarm_active = False
+            self._confirmed_alarm_reason = ""
+            self._fire_persist_start = None
+            self._fire_persist_elapsed = 0.0
+            self._last_eval_fire_active = False
+            self._negative_clear_start = None
+            self._negative_clear_elapsed = 0.0
+            self._alarm_status = "NONE"
+            self._alarm_reason = "Confirmed alarm acknowledged and cleared by operator."
+            ts = datetime.now(timezone.utc).isoformat()
+            self._last_transition_at = ts
+            self._db.insert_event(
+                event_type="ALARM_ACKNOWLEDGED",
+                severity="INFO",
+                previous_state=self._current_state,
+                new_state="FAULT" if self._device_health != "OK" else "NORMAL",
+                reason="Confirmed alarm explicitly acknowledged and cleared by operator.",
+                mq2_raw=None,
+                fire_confidence=None,
+                smoke_confidence=None,
+                frame_id=None,
+                snapshot_path=None,
+                source_mode="operator",
+                timestamp=ts,
+            )
+            self._current_state = "FAULT" if self._device_health != "OK" else "NORMAL"
+            self._state_reason = self._alarm_reason
+        if self._alarm_service is not None:
+            self._alarm_service.update_alarm_state(
+                alarm_active=False,
+                simulation_active=self._serial_service.is_simulation_active() if self._serial_service else False,
+            )
+        return True, "Confirmed alarm acknowledged and cleared."
 
     def get_latest_evaluation(self) -> FusionEvaluation:
         with self._lock:
@@ -141,12 +192,15 @@ class FusionService:
         *,
         fire_alarm_confidence: Optional[float] = None,
         persistence_seconds: Optional[float] = None,
+        alarm_auto_clear_seconds: Optional[float] = None,
     ) -> None:
         with self._lock:
             if fire_alarm_confidence is not None:
                 self._fire_alarm_confidence = fire_alarm_confidence
             if persistence_seconds is not None:
                 self._persistence_seconds = persistence_seconds
+            if alarm_auto_clear_seconds is not None:
+                self._alarm_auto_clear_seconds = alarm_auto_clear_seconds
 
     def evaluate(
         self,
@@ -163,6 +217,8 @@ class FusionService:
         frame_id: Optional[int],
         latest_jpeg: Optional[bytes],
         model_status: str = "Model Not Loaded",
+        inference_valid: bool = True,
+        inference_failure_reason: Optional[str] = None,
         inference_seq: Optional[int] = None,
     ) -> FusionEvaluation:
         now_mono = time.monotonic()
@@ -177,11 +233,13 @@ class FusionService:
                     health_reason = "Camera frame stream unavailable."
                 else:
                     health_reason = "MQ-2 telemetry is stale (>5s without update)."
-            elif not model_available or not sensor_calibrated:
+            elif not model_available or not inference_valid or not sensor_calibrated:
                 device_health = "DEGRADED"
                 parts = []
                 if not model_available:
                     parts.append(model_status)
+                elif not inference_valid:
+                    parts.append(inference_failure_reason or "Inference result invalid/unavailable")
                 if not sensor_calibrated:
                     parts.append("MQ-2 uncalibrated (cannot confirm normal gas conditions)")
                 health_reason = "; ".join(parts)
@@ -189,8 +247,9 @@ class FusionService:
                 device_health = "OK"
                 health_reason = "Camera, MQ-2 sensor, and fire-only YOLO model operational."
 
-            # 2. Evaluate alarm status independently using fresh inference results only
-            if not camera_available or not model_available:
+            # 2. Evaluate fresh inference evidence (never fabricate from invalid/stale frames)
+            vision_usable = camera_available and model_available and inference_valid
+            if not vision_usable:
                 self._fire_persist_start = None
                 self._fire_persist_elapsed = 0.0
                 self._last_inference_seq = None
@@ -202,11 +261,10 @@ class FusionService:
             has_fire = effective_fire_conf > 0.0
             high_conf_fire = effective_fire_conf >= self._fire_alarm_confidence
 
-            # Advance temporal persistence only on fresh inference sequences
             is_fresh_inference = (
                 inference_seq is None or inference_seq != self._last_inference_seq
             )
-            if is_fresh_inference:
+            if vision_usable and is_fresh_inference:
                 self._last_inference_seq = inference_seq
                 if high_conf_fire:
                     if self._fire_persist_start is None:
@@ -221,19 +279,51 @@ class FusionService:
                     self._last_eval_fire_active = False
 
             fire_elapsed = self._fire_persist_elapsed if self._last_eval_fire_active else 0.0
-
             valid_mq2_anomaly = mq2_anomaly and not sensor_stale
 
+            # 3. Alarm confirmation & preservation across faults
             if high_conf_fire and fire_elapsed >= self._persistence_seconds:
-                alarm_status: AlarmStatus = "ALARM"
-                alarm_reason = (
+                self._confirmed_alarm_active = True
+                reason = (
                     f"Persistent high-confidence fire detection ({effective_fire_conf:.2f} >= "
                     f"{self._fire_alarm_confidence:.2f} for {fire_elapsed:.1f}s)"
                 )
                 if valid_mq2_anomaly:
-                    alarm_reason += f", corroborated by elevated MQ-2 gas reading (ADC={mq2_raw})."
+                    reason += f", corroborated by elevated MQ-2 gas reading (ADC={mq2_raw})."
                 else:
-                    alarm_reason += "."
+                    reason += "."
+                self._confirmed_alarm_reason = reason
+                self._negative_clear_start = None
+                self._negative_clear_elapsed = 0.0
+            elif self._confirmed_alarm_active:
+                # Only allow automatic clearing on valid, fresh, sustained negative evidence
+                all_valid_negative = (
+                    self._alarm_auto_clear_seconds > 0.0
+                    and link_ok
+                    and vision_usable
+                    and not sensor_stale
+                    and effective_fire_conf == 0.0
+                    and not valid_mq2_anomaly
+                )
+                if all_valid_negative and (inference_seq is None or inference_seq != self._last_clear_seq):
+                    self._last_clear_seq = inference_seq
+                    if self._negative_clear_start is None:
+                        self._negative_clear_start = now_mono
+                        self._negative_clear_elapsed = 0.0
+                    else:
+                        self._negative_clear_elapsed = now_mono - self._negative_clear_start
+                    if self._negative_clear_elapsed >= self._alarm_auto_clear_seconds:
+                        self._confirmed_alarm_active = False
+                        self._confirmed_alarm_reason = ""
+                        self._negative_clear_start = None
+                        self._negative_clear_elapsed = 0.0
+                elif not all_valid_negative:
+                    self._negative_clear_start = None
+                    self._negative_clear_elapsed = 0.0
+
+            if self._confirmed_alarm_active:
+                alarm_status: AlarmStatus = "ALARM"
+                alarm_reason = self._confirmed_alarm_reason
             elif has_fire or valid_mq2_anomaly:
                 alarm_status = "SUSPECT"
                 reasons = []
@@ -246,21 +336,25 @@ class FusionService:
                 alarm_status = "NONE"
                 alarm_reason = "No fire or gas anomaly detected."
 
-            # 3. Combine into overall detection_state
+            # 4. Combine into overall detection_state (active ALARM preserved through faults)
             if alarm_status == "ALARM":
                 new_state: DetectionState = "ALARM"
                 state_reason = alarm_reason
-                if device_health == "FAULT":
-                    state_reason = f"{alarm_reason} [Note: {health_reason}]"
+                if device_health != "OK":
+                    state_reason = f"{alarm_reason} [Device {device_health}: {health_reason}]"
             elif device_health == "FAULT":
                 new_state = "FAULT"
                 state_reason = health_reason
             elif alarm_status == "SUSPECT":
                 new_state = "SUSPECT"
                 state_reason = alarm_reason
-            elif not model_available:
+            elif not model_available or not inference_valid:
                 new_state = "FAULT"
-                state_reason = f"{model_status}; visual fire detection unavailable."
+                state_reason = (
+                    f"{model_status}; visual fire detection unavailable."
+                    if not model_available
+                    else f"{inference_failure_reason or 'Inference invalid'}; cannot confirm NORMAL."
+                )
             elif not sensor_calibrated:
                 new_state = "FAULT"
                 state_reason = (
@@ -270,7 +364,7 @@ class FusionService:
                 new_state = "NORMAL"
                 state_reason = "Camera, fire-only YOLO model, and calibrated MQ-2 nominal."
 
-            # 4. Record state transitions in SQLite
+            # 5. Record state transitions in SQLite
             if new_state != self._current_state:
                 prev_state = self._current_state
                 self._current_state = new_state

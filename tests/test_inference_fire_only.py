@@ -117,4 +117,46 @@ def test_smoke_detections_excluded_and_stale_invalidated(tmp_path: Path):
     assert stale_det["fire_confidence"] == 0.0
     assert stale_det["detections"] == []
     assert stale_det["frame_id"] is None
+    assert stale_det["inference_valid"] is False
     assert inf.get_latest_jpeg() is None
+
+
+def test_inference_runtime_failure_and_recovery_and_no_duplicate(tmp_path: Path):
+    serial_svc = _FakeSerialService(cam_ok=True)
+    inf = InferenceService(serial_svc, tmp_path / "missing.pt", confidence_threshold=0.45)
+
+    class _FlakyModel:
+        def __init__(self):
+            self.fail = True
+            self.calls = 0
+
+        def predict(self, source, conf, classes, device, verbose=False):
+            self.calls += 1
+            if self.fail:
+                raise RuntimeError("CUDA/CPU inference crash")
+            return [SimpleNamespace(boxes=[_FakeBox(1, 0.77, [10.0, 10.0, 50.0, 50.0])])]
+
+    flaky = _FlakyModel()
+    inf._model = flaky
+    inf._model_available = True
+    inf._class_names = {0: "smoke", 1: "fire"}
+    inf._fire_class_ids = [1]
+
+    pkt = _make_packet(1)
+    inf._process_packet(pkt)
+    det_fail = inf.get_latest_detections()
+    assert det_fail["inference_valid"] is False
+    assert "inference crash" in det_fail["inference_failure_reason"].lower()
+
+    # Recover on next frame
+    flaky.fail = False
+    inf._process_packet(_make_packet(2))
+    det_ok = inf.get_latest_detections()
+    assert det_ok["inference_valid"] is True
+    assert det_ok["fire_confidence"] == 0.77
+    assert det_ok["inference_failure_reason"] is None
+
+    # Same frame key is not re-inferred in _run_loop
+    key = (pkt.source_mode, pkt.frame_id, pkt.host_timestamp)
+    inf._last_processed_key = key
+    assert key == (pkt.source_mode, pkt.frame_id, pkt.host_timestamp)

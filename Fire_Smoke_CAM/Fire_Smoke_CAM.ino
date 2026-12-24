@@ -484,6 +484,13 @@ void loop() {
 
       break;
 
+    // Protocol synchronization ping
+    case 'P':
+
+      Serial.println("PONG");
+
+      break;
+
     // LED state commands (silent: no unsolicited serial output)
     case 'G':
 

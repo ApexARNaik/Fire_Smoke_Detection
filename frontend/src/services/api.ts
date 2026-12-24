@@ -56,4 +56,6 @@ export const api = {
     }),
   testAlarm: () =>
     requestJson<ActionResponse>("/api/alarm/test", { method: "POST" }),
+  acknowledgeAlarm: () =>
+    requestJson<ActionResponse>("/api/alarm/acknowledge", { method: "POST" }),
 };

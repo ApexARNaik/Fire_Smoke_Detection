@@ -69,6 +69,7 @@ def test_state_to_led_command_mapping():
 
 def test_serial_command_ordering_isolation_and_heartbeat():
     svc = SerialAcquisitionService(simulation_mode=False)
+    svc._capture_interval_s = 0.0
     svc._led_heartbeat_interval_s = 0.05
     fake_ser = _FakeSerialPort([
         _make_frame_response(1, 410),
@@ -158,6 +159,45 @@ def test_alarm_activation_repetition_stopping_and_error_handling(monkeypatch):
     assert ok is False
     assert "No audio device" in msg
     assert err_alarm.get_status()["last_error"] == "No audio device"
+
+
+def test_manual_test_alarm_not_cancelled_during_normal_operation(monkeypatch):
+    calls: list[tuple] = []
+
+    class _MockWinsound:
+        SND_ALIAS = 1
+        SND_ASYNC = 2
+        SND_PURGE = 4
+
+        @staticmethod
+        def PlaySound(sound, flags):
+            calls.append((sound, flags))
+
+    monkeypatch.setattr(alarm_mod, "winsound", _MockWinsound)
+    alarm = AlarmService(enabled=True, test_duration_s=0.4)
+    ok, _ = alarm.trigger_test_alarm()
+    assert ok is True
+    # Continuous fusion worker calling update_alarm_state(False) must NOT purge active test sound
+    alarm.update_alarm_state(alarm_active=False, simulation_active=False)
+    assert not any(c[0] is None for c in calls)
+    assert alarm.get_status()["audible_active"] is True
+
+
+def test_periodic_capture_interval_and_independent_led_heartbeat():
+    svc = SerialAcquisitionService(capture_interval_s=10.0, simulation_mode=False)
+    svc._led_heartbeat_interval_s = 0.04
+    fake_ser = _FakeSerialPort([_make_frame_response(1, 410)])
+    svc._serial = fake_ser
+    svc._connected = True
+
+    svc.set_desired_led_state("NORMAL")
+    svc._step_hardware()
+    assert fake_ser.writes == [b"G", b"C"]
+
+    # Next step within 10s interval must NOT issue another 'C', but MUST send LED heartbeat after 0.04s
+    time.sleep(0.05)
+    svc._step_hardware()
+    assert fake_ser.writes == [b"G", b"C", b"G"]
 
 
 def test_alarm_preserved_through_fault_transition(tmp_path: Path, monkeypatch):
