@@ -3,8 +3,9 @@ interface MonitoringFrameProps {
   frameId: number;
   fps: number;
   fireConfidence: number;
-  smokeConfidence: number;
+  smokeConfidence?: number;
   showDetections?: boolean;
+  showSmokeBox?: boolean;
   compact?: boolean;
 }
 
@@ -13,8 +14,9 @@ export function MonitoringFrame({
   frameId,
   fps,
   fireConfidence,
-  smokeConfidence,
+  smokeConfidence = 0,
   showDetections = true,
+  showSmokeBox = false,
   compact = false,
 }: MonitoringFrameProps) {
   if (liveStreamActive) {
@@ -126,8 +128,8 @@ export function MonitoringFrame({
           <line x1="480" y1="0" x2="480" y2="480" />
         </g>
 
-        {/* Smoke Bounding Box */}
-        {showDetections && (
+        {/* Smoke Bounding Box (disabled in fire-only mode) */}
+        {showDetections && showSmokeBox && (
           <g>
             <rect
               x="202"

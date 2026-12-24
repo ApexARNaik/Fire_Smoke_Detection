@@ -14,7 +14,6 @@ interface AnalyticsChartsProps {
   history: TelemetryHistoryResponse | null;
   modelAvailable: boolean;
   fireConfidence: number | null;
-  smokeConfidence: number | null;
 }
 
 const tooltipStyle = {
@@ -29,7 +28,6 @@ export function AnalyticsCharts({
   history,
   modelAvailable,
   fireConfidence,
-  smokeConfidence,
 }: AnalyticsChartsProps) {
   const points = (history?.points ?? []).map((pt) => ({
     time: new Date(pt.timestamp).toLocaleTimeString([], {
@@ -106,14 +104,14 @@ export function AnalyticsCharts({
         </div>
       </div>
 
-      {/* 2. Vision Detection Status (Honest without fabricated series) */}
+      {/* 2. Fire-Only YOLO Vision Detection Status */}
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              YOLO Vision Detections
+              Fire-Only Vision Inference
             </h3>
-            <p className="text-xs text-slate-400">Fire &amp; Smoke Confidence</p>
+            <p className="text-xs text-slate-400">YOLO Flame / Fire Confidence</p>
           </div>
           <span
             className={`rounded px-2 py-0.5 text-xs font-medium ${
@@ -122,31 +120,31 @@ export function AnalyticsCharts({
                 : "bg-amber-500/15 text-amber-300"
             }`}
           >
-            {modelAvailable ? "Model Active" : "Model Not Loaded"}
+            {modelAvailable ? "Fire Model Active" : "Model Not Loaded"}
           </span>
         </div>
-        <div className="flex h-32 items-center justify-center rounded border border-slate-800 bg-[#090f1d] px-4 text-center text-xs text-slate-400">
+        <div className="flex h-32 items-center justify-center rounded border border-slate-800 bg-[#090f1d] px-4 text-center text-xs text-slate-300">
           {!modelAvailable
-            ? "Model Not Loaded — place weights at models/fire_smoke.pt to enable fire/smoke inference."
-            : `Fire: ${fireConfidence != null ? `${fireConfidence.toFixed(1)}%` : "N/A"} · Smoke: ${smokeConfidence != null ? `${smokeConfidence.toFixed(1)}%` : "N/A"}`}
+            ? "Model Not Loaded — place weights at models/fire_smoke.pt to enable fire detection."
+            : `Latest Fire Confidence: ${fireConfidence != null ? `${fireConfidence.toFixed(1)}%` : "N/A"}`}
         </div>
       </div>
 
-      {/* 3. Temperature & Humidity (DHT11 Pending) */}
+      {/* 3. Temperature Sensor (Unavailable) */}
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-4 shadow-sm">
         <div className="mb-2 flex items-center justify-between">
           <div>
             <h3 className="text-sm font-semibold text-slate-100">
-              Temperature &amp; Humidity
+              Temperature Sensor
             </h3>
-            <p className="text-xs text-slate-400">DHT11 Environmental Channel</p>
+            <p className="text-xs text-slate-400">Physical Sensor Channel</p>
           </div>
           <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-400">
-            Not Connected
+            Unavailable
           </span>
         </div>
         <div className="flex h-32 items-center justify-center rounded border border-slate-800 bg-[#090f1d] px-4 text-center text-xs text-slate-500">
-          Not Connected — DHT11 temperature &amp; humidity integration pending.
+          Temperature sensor not connected.
         </div>
       </div>
     </section>

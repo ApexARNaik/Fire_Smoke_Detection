@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { Plug, RefreshCw, RotateCcw, SlidersHorizontal, Unplug } from "lucide-react";
+import { Bell, BellOff, Plug, RefreshCw, RotateCcw, SlidersHorizontal, Unplug, Volume2 } from "lucide-react";
 import { api } from "../services/api";
-import type { ConfigSchema, SerialPortInfo } from "../types/api";
+import type { ConfigSchema, SerialPortInfo, SystemStatusResponse } from "../types/api";
 
 interface DeviceControlPanelProps {
   ports: SerialPortInfo[];
@@ -11,6 +11,7 @@ interface DeviceControlPanelProps {
   modelStatus: string;
   calibrated: boolean;
   config: ConfigSchema | null;
+  systemStatus: SystemStatusResponse | null;
   onRefreshPorts: () => Promise<void>;
   onActionDone: () => Promise<void>;
 }
@@ -25,6 +26,7 @@ export function DeviceControlPanel({
   modelStatus,
   calibrated,
   config,
+  systemStatus,
   onRefreshPorts,
   onActionDone,
 }: DeviceControlPanelProps) {
@@ -91,6 +93,35 @@ export function DeviceControlPanel({
       await onActionDone();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Reset failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleMute = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const nextMuted = !(systemStatus?.alarm_muted ?? false);
+      const res = await api.setAlarmMute(nextMuted);
+      setFeedback(res.message);
+      await onActionDone();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Mute toggle failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestAlarm = async () => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await api.testAlarm();
+      setFeedback(res.message);
+      await onActionDone();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : "Test alarm failed");
     } finally {
       setBusy(false);
     }
@@ -198,6 +229,73 @@ export function DeviceControlPanel({
               Reset Baseline
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleToggleMute}
+            className={`inline-flex items-center gap-1.5 rounded border px-3 py-1.5 font-medium disabled:opacity-50 ${
+              systemStatus?.alarm_muted
+                ? "border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                : "border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700"
+            }`}
+          >
+            {systemStatus?.alarm_muted ? (
+              <>
+                <BellOff className="h-3.5 w-3.5" />
+                Unmute Alarm
+              </>
+            ) : (
+              <>
+                <Bell className="h-3.5 w-3.5" />
+                Mute Alarm
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={busy}
+            onClick={handleTestAlarm}
+            className="inline-flex items-center gap-1.5 rounded border border-orange-500/40 bg-orange-500/15 px-3 py-1.5 font-medium text-orange-200 hover:bg-orange-500/25 disabled:opacity-50"
+          >
+            <Volume2 className="h-3.5 w-3.5" />
+            Test Alarm
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className="rounded border border-slate-800 bg-slate-950 px-3 py-2">
+            <div className="text-slate-400">Commanded Physical LED (Unverified)</div>
+            <div className="mt-0.5 font-mono font-medium text-slate-200">
+              {systemStatus?.commanded_led_state ?? "NONE"}
+            </div>
+          </div>
+          <div className="rounded border border-slate-800 bg-slate-950 px-3 py-2">
+            <div className="text-slate-400">Laptop Speaker Alarm</div>
+            <div
+              className={`mt-0.5 font-medium ${
+                systemStatus?.alarm_audible_active
+                  ? "text-red-300"
+                  : systemStatus?.alarm_muted
+                    ? "text-amber-300"
+                    : "text-slate-200"
+              }`}
+            >
+              {systemStatus?.alarm_muted
+                ? "Muted"
+                : systemStatus?.alarm_simulation_suppressed
+                  ? "Suppressed (Simulation)"
+                  : systemStatus?.alarm_audible_active
+                    ? "Sounding"
+                    : systemStatus?.alarm_enabled
+                      ? "Standby"
+                      : "Disabled"}
+              {systemStatus?.alarm_last_error
+                ? ` — ${systemStatus.alarm_last_error}`
+                : ""}
+            </div>
+          </div>
         </div>
 
         <div className="rounded border border-slate-800 bg-slate-950 px-3 py-2">

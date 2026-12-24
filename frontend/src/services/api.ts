@@ -49,4 +49,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(patch),
     }),
+  setAlarmMute: (muted: boolean) =>
+    requestJson<ActionResponse>("/api/alarm/mute", {
+      method: "POST",
+      body: JSON.stringify({ muted }),
+    }),
+  testAlarm: () =>
+    requestJson<ActionResponse>("/api/alarm/test", { method: "POST" }),
 };

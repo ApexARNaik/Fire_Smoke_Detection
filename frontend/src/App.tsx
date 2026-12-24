@@ -56,6 +56,7 @@ export function App() {
   }
 
   const serialConnected = Boolean(backendReachable && health?.serial_connected);
+  const simulationActive = Boolean(backendReachable && health?.simulation_active);
   const cameraAvailable = Boolean(backendReachable && health?.camera_available);
   const modelAvailable = Boolean(backendReachable && detections?.model_available);
 
@@ -68,17 +69,13 @@ export function App() {
       ? detections!.fire_confidence * 100
       : null;
 
-  const smokeConfidence =
-    backendReachable && cameraAvailable && modelAvailable
-      ? detections!.smoke_confidence * 100
-      : null;
-
   const mq2Stale = !backendReachable || (telemetry?.stale ?? true);
   const mq2Raw = !mq2Stale ? (telemetry?.mq2_raw ?? null) : null;
   const mq2RollingAvg = !mq2Stale ? (telemetry?.rolling_avg ?? null) : null;
   const mq2Baseline = backendReachable ? (telemetry?.baseline ?? null) : null;
   const mq2Threshold = backendReachable ? (telemetry?.threshold ?? null) : null;
   const mq2Calibrated = Boolean(backendReachable && telemetry?.calibrated);
+  const mq2Anomaly = Boolean(!mq2Stale && telemetry?.anomaly);
   const mq2ThresholdLine =
     mq2Baseline != null && mq2Threshold != null
       ? mq2Baseline + mq2Threshold
@@ -92,6 +89,7 @@ export function App() {
     <div className="min-h-screen bg-[#060b16] text-slate-100">
       <Header
         connected={serialConnected}
+        simulationActive={simulationActive}
         backendReachable={backendReachable}
         serialPort={config?.serial_port ?? "COM9"}
         detectionState={systemState}
@@ -114,12 +112,12 @@ export function App() {
             modelAvailable,
             systemState,
             fireConfidence,
-            smokeConfidence,
             mq2Raw,
             mq2RollingAvg,
             mq2Baseline,
             mq2Threshold,
             mq2Calibrated,
+            mq2Anomaly,
             mq2Stale,
             alertLatencyMs: detections?.inference_latency_ms ?? null,
             cameraFps: systemStatus?.camera_fps ?? null,
@@ -146,7 +144,6 @@ export function App() {
               history={backendReachable ? history : null}
               modelAvailable={modelAvailable}
               fireConfidence={fireConfidence}
-              smokeConfidence={smokeConfidence}
             />
           </div>
 
@@ -155,7 +152,6 @@ export function App() {
               state={systemState}
               modelAvailable={modelAvailable}
               fireConfidence={fireConfidence}
-              smokeConfidence={smokeConfidence}
               mq2Raw={mq2Raw}
               mq2ThresholdLine={mq2ThresholdLine}
               mq2Calibrated={mq2Calibrated}
@@ -181,11 +177,12 @@ export function App() {
         <DeviceControlPanel
           ports={ports}
           connected={serialConnected}
-          simulationActive={Boolean(health?.simulation_active)}
+          simulationActive={simulationActive}
           modelAvailable={modelAvailable}
           modelStatus={detections?.model_status ?? "Model Not Loaded"}
           calibrated={mq2Calibrated}
           config={config}
+          systemStatus={systemStatus}
           onRefreshPorts={refreshPorts}
           onActionDone={handleActionDone}
         />

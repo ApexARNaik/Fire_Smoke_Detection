@@ -61,6 +61,13 @@ class Settings(BaseSettings):
         description="Persistence duration before escalating to ALARM (unvalidated default)",
     )
 
+    # Laptop audible alarm settings
+    alarm_enabled: bool = Field(default=True, description="Enable Windows speaker audible alarm")
+    alarm_allow_in_simulation: bool = Field(
+        default=False,
+        description="Suppress audible alarm during simulation mode by default",
+    )
+
     # Storage
     database_path: str = Field(default=str(PROJECT_ROOT / "data" / "events.db"))
     snapshots_dir: str = Field(default=str(PROJECT_ROOT / "data" / "snapshots"))

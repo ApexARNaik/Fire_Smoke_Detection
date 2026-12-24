@@ -5,7 +5,6 @@ interface FusionPanelProps {
   state: DetectionState;
   modelAvailable?: boolean;
   fireConfidence: number | null;
-  smokeConfidence: number | null;
   mq2Raw: number | null;
   mq2ThresholdLine: number | null;
   mq2Calibrated?: boolean;
@@ -18,7 +17,6 @@ export function FusionPanel({
   state,
   modelAvailable = true,
   fireConfidence,
-  smokeConfidence,
   mq2Raw,
   mq2ThresholdLine,
   mq2Calibrated = true,
@@ -84,12 +82,12 @@ export function FusionPanel({
           }`}
         >
           {isAlarm
-            ? "Multi-Modal Corroborated"
+            ? "Fire Alarm Active"
             : isNormal
               ? "Channels Nominal"
               : isFault
                 ? "Attention Required"
-                : "Monitoring"}
+                : "Suspicious Activity"}
         </span>
       </div>
 
@@ -97,13 +95,13 @@ export function FusionPanel({
         <div className="rounded-md border border-slate-800 bg-[#090f1d] p-2.5 text-xs">
           <div className="flex items-center gap-1.5 text-slate-400">
             <Flame className="h-3.5 w-3.5 text-orange-400" />
-            Visual Detection
+            Visual Fire Detection
           </div>
           <div className="mt-1 font-medium text-slate-100">
             {!modelAvailable
               ? "Model Not Loaded"
-              : fireConfidence != null && smokeConfidence != null
-                ? `Fire ${fireConfidence.toFixed(1)}% · Smoke ${smokeConfidence.toFixed(1)}%`
+              : fireConfidence != null
+                ? `Fire ${fireConfidence.toFixed(1)}%`
                 : "N/A"}
           </div>
         </div>
@@ -134,7 +132,7 @@ export function FusionPanel({
           <div className="mt-1 font-medium text-slate-100">
             {temperatureC != null
               ? `${temperatureC.toFixed(1)}°C (${temperatureC >= 35 ? "Rising Gradient" : "Stable"})`
-              : "Not Connected (DHT11 Pending)"}
+              : "Unavailable (Not Connected)"}
           </div>
         </div>
 

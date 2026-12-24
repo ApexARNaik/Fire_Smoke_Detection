@@ -19,6 +19,6 @@ def test_health_endpoint_in_simulation_mode():
         body = res.json()
         assert body["simulation_active"] is True
         assert body["camera_available"] is True
-        assert body["status"] == "ok"
+        assert body["status"] == ("ok" if body["model_available"] else "degraded")
         assert isinstance(body["model_available"], bool)
         assert isinstance(body["model_status"], str)

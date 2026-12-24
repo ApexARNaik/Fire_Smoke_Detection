@@ -4,6 +4,7 @@ import type { DetectionState } from "../types/api";
 
 interface HeaderProps {
   connected: boolean;
+  simulationActive: boolean;
   backendReachable: boolean;
   serialPort: string;
   detectionState: DetectionState;
@@ -20,6 +21,7 @@ const stateBadgeClasses: Record<DetectionState, string> = {
 
 export function Header({
   connected,
+  simulationActive,
   backendReachable,
   serialPort,
   detectionState,
@@ -65,7 +67,7 @@ export function Header({
               Fire &amp; Smoke Detection System
             </h1>
             <p className="text-xs text-slate-400">
-              Hybrid ESP32-CAM + Sensor Monitoring Dashboard
+              Hybrid ESP32-CAM (Fire-Only Vision) + MQ-2 Gas Monitoring
             </p>
           </div>
         </div>
@@ -98,6 +100,24 @@ export function Header({
             </button>
           </div>
 
+          {backendReachable && (
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium ${
+                simulationActive
+                  ? "border-cyan-500/40 bg-cyan-500/10 text-cyan-300"
+                  : connected
+                    ? "border-indigo-500/40 bg-indigo-500/10 text-indigo-300"
+                    : "border-slate-700 bg-slate-800 text-slate-400"
+              }`}
+            >
+              {simulationActive
+                ? "Simulation Mode"
+                : connected
+                  ? "Hardware Mode"
+                  : "Disconnected"}
+            </span>
+          )}
+
           <span
             className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-medium ${
               !backendReachable
@@ -110,9 +130,11 @@ export function Header({
             <Radio className="h-3.5 w-3.5" />
             {!backendReachable
               ? "Backend Offline"
-              : connected
-                ? `${serialPort} · Connected`
-                : `${serialPort} · Disconnected`}
+              : simulationActive
+                ? "Simulated Stream"
+                : connected
+                  ? `${serialPort} · Connected`
+                  : `${serialPort} · Disconnected`}
           </span>
 
           <span

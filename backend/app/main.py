@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import router
 from app.config import settings
 from app.database.db import Database
+from app.services.alarm_service import AlarmService
 from app.services.fusion_service import FusionService
 from app.services.inference_service import InferenceService
 from app.services.sensor_service import SensorService
@@ -21,6 +22,7 @@ class AppContext:
     sensor_service: SensorService
     inference_service: InferenceService
     fusion_service: FusionService
+    alarm_service: AlarmService
     runtime_config: Dict[str, Any]
 
 
@@ -61,10 +63,21 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         confidence_threshold=settings.yolo_confidence_threshold,
     )
 
+    alarm_service = AlarmService(
+        enabled=settings.alarm_enabled,
+        allow_in_simulation=settings.alarm_allow_in_simulation,
+    )
+
     fusion_service = FusionService(
         db=db,
         fire_alarm_confidence=settings.fusion_fire_alarm_confidence,
         persistence_seconds=settings.fusion_persistence_seconds,
+    )
+    fusion_service.attach_services(
+        serial_service=serial_service,
+        sensor_service=sensor_service,
+        inference_service=inference_service,
+        alarm_service=alarm_service,
     )
 
     runtime_config = {
@@ -76,6 +89,7 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         "serial_port": settings.serial_port,
         "serial_baudrate": settings.serial_baudrate,
         "simulation_mode": sim_mode,
+        "alarm_enabled": settings.alarm_enabled,
     }
 
     @asynccontextmanager
@@ -87,13 +101,17 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
                 baudrate=runtime_config["serial_baudrate"],
             )
             print(f"[Serial Startup] {msg}")
+        alarm_service.start()
         serial_service.start()
         inference_service.start()
+        fusion_service.start()
         try:
             yield
         finally:
+            fusion_service.stop()
             inference_service.stop()
             serial_service.stop()
+            alarm_service.stop()
 
     app = FastAPI(
         title="Hybrid ESP32-CAM Fire & Smoke Detection API",
@@ -115,6 +133,7 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         sensor_service=sensor_service,
         inference_service=inference_service,
         fusion_service=fusion_service,
+        alarm_service=alarm_service,
         runtime_config=runtime_config,
     )
 

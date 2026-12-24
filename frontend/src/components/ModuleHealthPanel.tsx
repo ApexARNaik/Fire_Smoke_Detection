@@ -104,6 +104,26 @@ export function ModuleHealthPanel({
       label: "Device Health",
       value: backendReachable ? (systemStatus?.device_health ?? "N/A") : "OFFLINE",
     },
+    {
+      label: "Commanded LED (Unverified)",
+      value: backendReachable
+        ? (systemStatus?.commanded_led_state ?? "NONE")
+        : "N/A",
+    },
+    {
+      label: "Laptop Speaker Alarm",
+      value: !backendReachable
+        ? "N/A"
+        : systemStatus?.alarm_muted
+          ? "Muted"
+          : systemStatus?.alarm_simulation_suppressed
+            ? "Disabled (Simulation)"
+            : systemStatus?.alarm_audible_active
+              ? "Sounding"
+              : systemStatus?.alarm_enabled
+                ? "Standby"
+                : "Disabled",
+    },
   ];
 
   return (

@@ -1,12 +1,12 @@
 import {
   Activity,
+  AlertTriangle,
   Camera,
   Clock,
   Flame,
   Gauge,
   Thermometer,
   Timer,
-  Wind,
 } from "lucide-react";
 import type { DetectionState } from "../types/api";
 
@@ -16,12 +16,12 @@ export interface KpiMetrics {
   modelAvailable: boolean;
   systemState: DetectionState;
   fireConfidence: number | null;
-  smokeConfidence: number | null;
   mq2Raw: number | null;
   mq2RollingAvg: number | null;
   mq2Baseline: number | null;
   mq2Threshold: number | null;
   mq2Calibrated: boolean;
+  mq2Anomaly: boolean;
   mq2Stale: boolean;
   alertLatencyMs: number | null;
   cameraFps: number | null;
@@ -45,6 +45,22 @@ export function SensorCards({ metrics }: SensorCardsProps) {
 
   const mq2Valid =
     metrics.backendReachable && !metrics.mq2Stale && metrics.mq2Raw != null;
+
+  const gasStatusText = !mq2Valid
+    ? "N/A"
+    : !metrics.mq2Calibrated
+      ? "Uncalibrated"
+      : metrics.mq2Anomaly
+        ? "Anomaly"
+        : "Normal";
+
+  const gasStatusColor = !mq2Valid
+    ? "text-slate-400"
+    : !metrics.mq2Calibrated
+      ? "text-amber-300"
+      : metrics.mq2Anomaly
+        ? "text-red-400"
+        : "text-emerald-400";
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
@@ -76,26 +92,7 @@ export function SensorCards({ metrics }: SensorCardsProps) {
                 : "N/A"}
         </div>
         <div className="mt-0.5 text-[11px] text-slate-400">
-          {!metrics.modelAvailable ? "Model Not Loaded" : "YOLO Vision"}
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
-        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          <span>Smoke Conf</span>
-          <Wind className="h-3.5 w-3.5 text-sky-400" />
-        </div>
-        <div className="mt-1.5 font-mono text-xl font-bold text-sky-300">
-          {!metrics.backendReachable || !metrics.cameraAvailable
-            ? "N/A"
-            : !metrics.modelAvailable
-              ? "—"
-              : metrics.smokeConfidence != null
-                ? `${metrics.smokeConfidence.toFixed(1)}%`
-                : "N/A"}
-        </div>
-        <div className="mt-0.5 text-[11px] text-slate-400">
-          {!metrics.modelAvailable ? "Model Not Loaded" : "YOLO Vision"}
+          {!metrics.modelAvailable ? "Model Not Loaded" : "Fire-Only YOLO"}
         </div>
       </div>
 
@@ -109,24 +106,35 @@ export function SensorCards({ metrics }: SensorCardsProps) {
         </div>
         <div className="mt-0.5 text-[11px] text-slate-400">
           {mq2Valid
-            ? `Avg ${metrics.mq2RollingAvg?.toFixed(1) ?? "N/A"} · ${
-                metrics.mq2Calibrated && metrics.mq2Baseline != null
-                  ? `Base ${metrics.mq2Baseline.toFixed(0)} (+${metrics.mq2Threshold ?? 0})`
-                  : "Uncalibrated"
-              }`
+            ? `Avg ${metrics.mq2RollingAvg?.toFixed(1) ?? "N/A"}`
             : "Sensor Unavailable"}
         </div>
       </div>
 
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          <span>Temp / Hum</span>
+          <span>MQ-2 Status</span>
+          <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+        </div>
+        <div className={`mt-1.5 text-lg font-bold ${gasStatusColor}`}>
+          {gasStatusText}
+        </div>
+        <div className="mt-0.5 text-[11px] text-slate-400">
+          {metrics.mq2Calibrated && metrics.mq2Baseline != null
+            ? `Base ${metrics.mq2Baseline.toFixed(0)} (+${metrics.mq2Threshold ?? 0})`
+            : "Baseline Required"}
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
+        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          <span>Temperature</span>
           <Thermometer className="h-3.5 w-3.5 text-slate-500" />
         </div>
         <div className="mt-1.5 text-sm font-semibold text-slate-400">
-          Not Connected
+          Unavailable
         </div>
-        <div className="mt-1 text-[11px] text-slate-500">DHT11 Pending</div>
+        <div className="mt-1 text-[11px] text-slate-500">Not Connected</div>
       </div>
 
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">

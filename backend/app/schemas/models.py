@@ -91,6 +91,19 @@ class SystemStatusResponse(BaseModel):
     sensor_calibrated: bool
     simulation_active: bool
     last_transition_at: Optional[str] = None
+    commanded_led_state: str = "NONE"
+    commanded_led_char: Optional[str] = None
+    last_led_command_at: Optional[str] = None
+    led_hardware_verified: bool = False
+    alarm_audible_active: bool = False
+    alarm_muted: bool = False
+    alarm_enabled: bool = True
+    alarm_simulation_suppressed: bool = False
+    alarm_last_error: Optional[str] = None
+
+
+class AlarmMuteRequest(BaseModel):
+    muted: bool
 
 
 class EventItem(BaseModel):
@@ -133,6 +146,7 @@ class ConfigSchema(BaseModel):
     serial_port: str
     serial_baudrate: int
     simulation_mode: bool
+    alarm_enabled: bool = True
     unvalidated_defaults_notice: str = (
         "Thresholds are unvalidated academic prototype defaults; calibrate before use."
     )
@@ -147,3 +161,4 @@ class ConfigUpdateRequest(BaseModel):
     serial_port: Optional[str] = Field(default=None, min_length=1)
     serial_baudrate: Optional[int] = Field(default=None, ge=9600, le=4000000)
     simulation_mode: Optional[bool] = None
+    alarm_enabled: Optional[bool] = None

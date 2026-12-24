@@ -12,10 +12,80 @@
 #define ADC_SAMPLES 8
 #define JPEG_QUALITY 70
 
+// Status LED GPIOs (active HIGH through individual series resistors to GND)
+// Note: GPIO13 is reserved for upcoming DHT11 integration.
+#define LED_RED_PIN 12
+#define LED_YELLOW_PIN 15
+#define LED_GREEN_PIN 2
+
+#define LED_BLINK_INTERVAL_MS 400
+#define LED_WATCHDOG_TIMEOUT_MS 5000
+
+enum LedState {
+  LED_STATE_NORMAL = 0,
+  LED_STATE_SUSPECT = 1,
+  LED_STATE_ALARM = 2,
+  LED_STATE_FAULT = 3
+};
+
 uint32_t frame_counter = 0;
 
 bool cameraReady = false;
 esp_err_t cameraError = ESP_OK;
+
+LedState currentLedState = LED_STATE_FAULT;
+bool watchdogFault = true;
+unsigned long lastLedCommandMs = 0;
+unsigned long lastBlinkToggleMs = 0;
+bool blinkPhaseOn = false;
+
+void setLedOutputs(bool redOn, bool yellowOn, bool greenOn) {
+  digitalWrite(LED_RED_PIN, redOn ? HIGH : LOW);
+  digitalWrite(LED_YELLOW_PIN, yellowOn ? HIGH : LOW);
+  digitalWrite(LED_GREEN_PIN, greenOn ? HIGH : LOW);
+}
+
+void applyLedStateCommand(LedState nextState) {
+  currentLedState = nextState;
+  watchdogFault = false;
+  lastLedCommandMs = millis();
+}
+
+void updateStatusLeds() {
+  unsigned long now = millis();
+
+  if (!watchdogFault && lastLedCommandMs > 0 && (now - lastLedCommandMs) >= LED_WATCHDOG_TIMEOUT_MS) {
+    watchdogFault = true;
+  }
+
+  if (now - lastBlinkToggleMs >= LED_BLINK_INTERVAL_MS) {
+    lastBlinkToggleMs = now;
+    blinkPhaseOn = !blinkPhaseOn;
+  }
+
+  if (watchdogFault || currentLedState == LED_STATE_FAULT) {
+    // Preserve active ALARM indication on Red LED if laptop communication drops during an alarm
+    bool keepAlarmRed = (currentLedState == LED_STATE_ALARM);
+    setLedOutputs(keepAlarmRed, blinkPhaseOn, false);
+    return;
+  }
+
+  switch (currentLedState) {
+    case LED_STATE_NORMAL:
+      setLedOutputs(false, false, true);
+      break;
+    case LED_STATE_SUSPECT:
+      setLedOutputs(false, true, false);
+      break;
+    case LED_STATE_ALARM:
+      setLedOutputs(true, false, false);
+      break;
+    case LED_STATE_FAULT:
+    default:
+      setLedOutputs(false, blinkPhaseOn, false);
+      break;
+  }
+}
 
 
 // ============================================
@@ -343,6 +413,12 @@ void setup() {
   // Wi-Fi is never initialized.
   // ADC2 remains available.
 
+  pinMode(LED_RED_PIN, OUTPUT);
+  pinMode(LED_YELLOW_PIN, OUTPUT);
+  pinMode(LED_GREEN_PIN, OUTPUT);
+  // Startup in FAULT indication until a valid laptop state command is received
+  setLedOutputs(false, true, false);
+
   pinMode(MQ2_PIN, INPUT);
 
   analogReadResolution(12);
@@ -374,6 +450,8 @@ void setup() {
 
 void loop() {
 
+  updateStatusLeds();
+
   if (Serial.available() == 0) {
 
     delay(1);
@@ -403,6 +481,35 @@ void loop() {
     case 'D':
 
       testCapture();
+
+      break;
+
+    // LED state commands (silent: no unsolicited serial output)
+    case 'G':
+
+      applyLedStateCommand(LED_STATE_NORMAL);
+      updateStatusLeds();
+
+      break;
+
+    case 'Y':
+
+      applyLedStateCommand(LED_STATE_SUSPECT);
+      updateStatusLeds();
+
+      break;
+
+    case 'R':
+
+      applyLedStateCommand(LED_STATE_ALARM);
+      updateStatusLeds();
+
+      break;
+
+    case 'F':
+
+      applyLedStateCommand(LED_STATE_FAULT);
+      updateStatusLeds();
 
       break;
 

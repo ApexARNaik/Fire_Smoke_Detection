@@ -10,7 +10,6 @@ import {
   Radio,
   Thermometer,
   Timer,
-  Wind,
 } from "lucide-react";
 import {
   Area,
@@ -63,12 +62,15 @@ export function PresentationDashboard({
                 Fire &amp; Smoke Detection System
               </h1>
               <p className="text-xs text-slate-400">
-                Real-Time Hybrid Computer Vision (ESP32-CAM) &amp; MQ-2 Gas Sensor Fusion Architecture
+                Real-Time Hybrid Fire-Only Vision (ESP32-CAM) &amp; MQ-2 Gas Sensor Fusion
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className="inline-flex items-center rounded-md border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 font-medium text-indigo-200">
+              Presentation Data
+            </span>
             <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-medium text-emerald-300">
               <Radio className="h-3.5 w-3.5" />
               ESP32-CAM · COM9 @ 921600
@@ -88,7 +90,7 @@ export function PresentationDashboard({
           </div>
         </header>
 
-        {/* 6 Highlight Metric Cards */}
+        {/* 6 Highlight Metric Cards (Fire-Only Vision + MQ-2) */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="rounded-xl border border-red-500/40 bg-[#0d1526] p-3.5 shadow-sm">
             <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
@@ -96,7 +98,7 @@ export function PresentationDashboard({
               <Activity className="h-3.5 w-3.5 text-red-400" />
             </div>
             <div className="mt-1 text-xl font-bold text-red-400">ALARM</div>
-            <div className="text-[11px] text-slate-400">Multi-Modal Active</div>
+            <div className="text-[11px] text-slate-400">Fire + Gas Corroborated</div>
           </div>
 
           <div className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
@@ -107,18 +109,7 @@ export function PresentationDashboard({
             <div className="mt-1 font-mono text-xl font-bold text-orange-300">
               86.4%
             </div>
-            <div className="text-[11px] text-slate-400">YOLOv8 Flame Class</div>
-          </div>
-
-          <div className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
-            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              <span>Smoke Confidence</span>
-              <Wind className="h-3.5 w-3.5 text-sky-400" />
-            </div>
-            <div className="mt-1 font-mono text-xl font-bold text-sky-300">
-              74.2%
-            </div>
-            <div className="text-[11px] text-slate-400">YOLOv8 Smoke Class</div>
+            <div className="text-[11px] text-slate-400">YOLOv8 Fire-Only</div>
           </div>
 
           <div className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
@@ -130,6 +121,17 @@ export function PresentationDashboard({
               {latest.mq2Raw} ADC
             </div>
             <div className="text-[11px] text-slate-400">Baseline: 408 ADC</div>
+          </div>
+
+          <div className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
+            <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              <span>MQ-2 Anomaly</span>
+              <AlertOctagon className="h-3.5 w-3.5 text-red-400" />
+            </div>
+            <div className="mt-1 text-xl font-bold text-red-300">
+              ACTIVE
+            </div>
+            <div className="text-[11px] text-slate-400">+334 vs Baseline</div>
           </div>
 
           <div className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
@@ -164,7 +166,7 @@ export function PresentationDashboard({
                 <div className="flex items-center gap-2">
                   <Camera className="h-4 w-4 text-sky-400" />
                   <h2 className="text-sm font-semibold text-slate-100">
-                    Central Visual &amp; Bounding-Box Detection Feed
+                    Central Visual &amp; Fire-Only Bounding-Box Detection Feed
                   </h2>
                 </div>
                 <span className="font-mono text-xs text-slate-400">
@@ -177,8 +179,8 @@ export function PresentationDashboard({
                 frameId={1842}
                 fps={5.4}
                 fireConfidence={86.4}
-                smokeConfidence={74.2}
                 showDetections={true}
+                showSmokeBox={false}
                 compact={true}
               />
             </section>
@@ -186,11 +188,10 @@ export function PresentationDashboard({
             <FusionPanel
               state="ALARM"
               fireConfidence={86.4}
-              smokeConfidence={74.2}
               mq2Raw={latest.mq2Raw}
               mq2ThresholdLine={latest.threshold}
               temperatureC={latest.temperature}
-              reason="Persistent flame (86.4%) corroborated by MQ-2 anomaly (742 ADC)"
+              reason="Persistent fire detection (86.4%) corroborated by MQ-2 anomaly (742 ADC)"
             />
           </div>
 
@@ -220,16 +221,13 @@ export function PresentationDashboard({
               </div>
             </section>
 
-            {/* Chart 2: Fire & Smoke Confidence */}
+            {/* Chart 2: Fire-Only Vision Confidence */}
             <section className="rounded-xl border border-slate-800/90 bg-[#0d1526] p-4 shadow-sm">
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-slate-100">
-                  Vision Detection Confidence (%)
+                  Fire-Only Vision Confidence (%)
                 </h2>
-                <div className="flex items-center gap-3 text-[11px]">
-                  <span className="text-orange-300">Fire: 86%</span>
-                  <span className="text-sky-300">Smoke: 74%</span>
-                </div>
+                <span className="text-[11px] text-orange-300">Fire: 86.4%</span>
               </div>
               <div className="h-40 w-full">
                 <ResponsiveContainer width="100%" height="100%">
@@ -238,8 +236,8 @@ export function PresentationDashboard({
                     <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 10, fill: "#94a3b8" }} minTickGap={20} />
                     <YAxis domain={[0, 100]} stroke="#64748b" tick={{ fontSize: 10, fill: "#94a3b8" }} />
                     <Tooltip contentStyle={tooltipStyle} />
+                    <ReferenceLine y={65} stroke="#ef4444" strokeDasharray="4 4" />
                     <Area type="monotone" dataKey="fireConf" name="Fire (%)" stroke="#f97316" fill="#f97316" fillOpacity={0.18} strokeWidth={2} isAnimationActive={false} />
-                    <Area type="monotone" dataKey="smokeConf" name="Smoke (%)" stroke="#38bdf8" fill="#38bdf8" fillOpacity={0.15} strokeWidth={2} isAnimationActive={false} />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>

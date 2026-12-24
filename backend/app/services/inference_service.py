@@ -2,29 +2,32 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from typing import Deque, List, Literal, Optional, Tuple
+from typing import Deque, Dict, List, Optional, Tuple
 
 import cv2
-import numpy as np
 
 from app.schemas.models import DetectionBox
 from app.services.serial_service import FramePacket, SerialAcquisitionService
 
 
-def classify_label(label: str) -> Literal["fire", "smoke", "other"]:
+def is_fire_class_name(label: str) -> bool:
+    """Return True if class name represents fire/flame (excluding smoke)."""
     lower = label.strip().lower()
-    if "fire" in lower or "flame" in lower:
-        return "fire"
     if "smoke" in lower:
-        return "smoke"
-    return "other"
+        return False
+    return "fire" in lower or "flame" in lower
+
+
+def extract_fire_class_ids(class_names: Dict[int, str]) -> List[int]:
+    """Inspect model.names mapping and return class IDs for fire/flame only."""
+    return [int(cls_id) for cls_id, name in class_names.items() if is_fire_class_name(name)]
 
 
 class InferenceService:
     """
-    Modular Ultralytics YOLO inference service.
+    Modular Ultralytics YOLO fire-only inference service.
     Consumes only the latest frame from SerialAcquisitionService.
-    Never crashes or fabricates predictions if models/fire_smoke.pt is missing.
+    Excludes visual smoke predictions completely.
     """
 
     def __init__(
@@ -45,16 +48,18 @@ class InferenceService:
         self._device = "cpu"
         self._model_available = False
         self._model_status = "Model Not Loaded"
-        self._class_names: dict[int, str] = {}
+        self._class_names: Dict[int, str] = {}
+        self._fire_class_ids: List[int] = []
 
         self._latest_detections: List[DetectionBox] = []
         self._fire_confidence = 0.0
-        self._smoke_confidence = 0.0
         self._latest_frame_id: Optional[int] = None
         self._latest_latency_ms: Optional[float] = None
         self._latest_timestamp: Optional[str] = None
         self._latest_annotated_jpeg: Optional[bytes] = None
         self._inference_timestamps: Deque[float] = deque(maxlen=30)
+        self._inference_seq = 0
+        self._last_error: Optional[str] = None
 
         self._last_processed_key: Optional[Tuple[str, int]] = None
 
@@ -63,6 +68,7 @@ class InferenceService:
             with self._lock:
                 self._model = None
                 self._model_available = False
+                self._fire_class_ids = []
                 self._model_status = f"Model Not Loaded ({self._model_path.name} missing)"
             return False, self._model_status
 
@@ -75,23 +81,55 @@ class InferenceService:
             names = model.names if isinstance(model.names, dict) else {
                 i: str(n) for i, n in enumerate(model.names)
             }
+            parsed_names = {int(k): str(v) for k, v in names.items()}
+            fire_ids = extract_fire_class_ids(parsed_names)
+
+            if not fire_ids:
+                with self._lock:
+                    self._model = None
+                    self._model_available = False
+                    self._class_names = parsed_names
+                    self._fire_class_ids = []
+                    self._model_status = (
+                        f"Model Incompatible: no fire/flame classes in {list(parsed_names.values())}"
+                    )
+                return False, self._model_status
+
+            fire_labels = [parsed_names[i] for i in fire_ids]
             with self._lock:
                 self._model = model
                 self._device = device
-                self._class_names = {int(k): str(v) for k, v in names.items()}
+                self._class_names = parsed_names
+                self._fire_class_ids = fire_ids
                 self._model_available = True
-                self._model_status = f"Loaded ({device.upper()}, classes: {list(self._class_names.values())})"
+                self._last_error = None
+                self._model_status = (
+                    f"Loaded ({device.upper()}, fire-only classes: {fire_labels})"
+                )
             return True, self._model_status
         except Exception as exc:
             with self._lock:
                 self._model = None
                 self._model_available = False
+                self._fire_class_ids = []
                 self._model_status = f"Model Load Failed: {exc}"
             return False, self._model_status
 
     def set_confidence_threshold(self, threshold: float) -> None:
         with self._lock:
             self._confidence_threshold = threshold
+
+    def invalidate(self) -> None:
+        """Clear stale inference results when camera disconnects or stops."""
+        with self._lock:
+            self._latest_detections = []
+            self._fire_confidence = 0.0
+            self._latest_frame_id = None
+            self._latest_latency_ms = None
+            self._latest_timestamp = None
+            self._latest_annotated_jpeg = None
+            self._inference_timestamps.clear()
+            self._last_processed_key = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -107,6 +145,12 @@ class InferenceService:
 
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
+            status = self._serial_service.get_status()
+            if not status["camera_available"]:
+                self.invalidate()
+                time.sleep(0.05)
+                continue
+
             packet = self._serial_service.get_latest_frame()
             if packet is None:
                 time.sleep(0.05)
@@ -127,56 +171,63 @@ class InferenceService:
             conf_thresh = self._confidence_threshold
             device = self._device
             class_names = dict(self._class_names)
+            fire_class_ids = list(self._fire_class_ids)
 
-        if not model_available or model is None:
+        if not model_available or model is None or not fire_class_ids:
             # Pass through original camera frame without fabricating detections
             with self._lock:
                 self._latest_detections = []
                 self._fire_confidence = 0.0
-                self._smoke_confidence = 0.0
                 self._latest_frame_id = packet.frame_id
                 self._latest_latency_ms = None
                 self._latest_timestamp = packet.host_timestamp
                 self._latest_annotated_jpeg = packet.jpeg_bytes
             return
 
-        t0 = time.perf_counter()
-        results = model.predict(
-            source=packet.image_bgr,
-            conf=conf_thresh,
-            device=device,
-            verbose=False,
-        )
-        latency_ms = (time.perf_counter() - t0) * 1000.0
-
         detections: List[DetectionBox] = []
         fire_conf = 0.0
-        smoke_conf = 0.0
         annotated = packet.image_bgr.copy()
+
+        try:
+            t0 = time.perf_counter()
+            results = model.predict(
+                source=packet.image_bgr,
+                conf=conf_thresh,
+                classes=fire_class_ids,
+                device=device,
+                verbose=False,
+            )
+            latency_ms = (time.perf_counter() - t0) * 1000.0
+        except Exception as exc:
+            with self._lock:
+                self._latest_detections = []
+                self._fire_confidence = 0.0
+                self._latest_frame_id = packet.frame_id
+                self._latest_latency_ms = None
+                self._latest_timestamp = packet.host_timestamp
+                self._latest_annotated_jpeg = packet.jpeg_bytes
+                self._last_error = f"Inference failed: {exc}"
+            return
 
         if results:
             boxes = results[0].boxes
             if boxes is not None:
                 for box in boxes:
                     cls_id = int(box.cls.item())
+                    if cls_id not in fire_class_ids:
+                        continue
+                    label = class_names.get(cls_id, f"class_{cls_id}")
+                    if not is_fire_class_name(label):
+                        continue
+
                     conf = float(box.conf.item())
                     x1, y1, x2, y2 = [float(v) for v in box.xyxy[0].tolist()]
-                    label = class_names.get(cls_id, f"class_{cls_id}")
-                    category = classify_label(label)
-
-                    if category == "fire":
-                        fire_conf = max(fire_conf, conf)
-                        color = (0, 60, 255)
-                    elif category == "smoke":
-                        smoke_conf = max(smoke_conf, conf)
-                        color = (0, 200, 255)
-                    else:
-                        color = (200, 200, 200)
+                    fire_conf = max(fire_conf, conf)
 
                     detections.append(
                         DetectionBox(
                             label=label,
-                            category=category,
+                            category="fire",
                             confidence=round(conf, 4),
                             bbox=[round(x1, 1), round(y1, 1), round(x2, 1), round(y2, 1)],
                         )
@@ -184,11 +235,11 @@ class InferenceService:
 
                     p1 = (int(x1), int(y1))
                     p2 = (int(x2), int(y2))
+                    color = (0, 60, 255)
                     cv2.rectangle(annotated, p1, p2, color, 2)
-                    text = f"{label} {conf:.2f}"
                     cv2.putText(
                         annotated,
-                        text,
+                        f"{label} {conf:.2f}",
                         (p1[0], max(14, p1[1] - 6)),
                         cv2.FONT_HERSHEY_SIMPLEX,
                         0.45,
@@ -203,12 +254,13 @@ class InferenceService:
         with self._lock:
             self._latest_detections = detections
             self._fire_confidence = round(fire_conf, 4)
-            self._smoke_confidence = round(smoke_conf, 4)
             self._latest_frame_id = packet.frame_id
             self._latest_latency_ms = round(latency_ms, 2)
             self._latest_timestamp = packet.host_timestamp
             self._latest_annotated_jpeg = jpeg_out
             self._inference_timestamps.append(now_mono)
+            self._inference_seq += 1
+            self._last_error = None
 
     def get_latest_detections(self) -> dict:
         cam_ok = self._serial_service.get_status()["camera_available"]
@@ -224,6 +276,7 @@ class InferenceService:
                     "inference_latency_ms": None,
                     "inference_fps": 0.0,
                     "timestamp": None,
+                    "inference_seq": self._inference_seq,
                 }
             fps = 0.0
             if len(self._inference_timestamps) >= 2:
@@ -235,11 +288,12 @@ class InferenceService:
                 "model_status": self._model_status,
                 "detections": list(self._latest_detections),
                 "fire_confidence": self._fire_confidence,
-                "smoke_confidence": self._smoke_confidence,
+                "smoke_confidence": 0.0,
                 "frame_id": self._latest_frame_id,
                 "inference_latency_ms": self._latest_latency_ms,
                 "inference_fps": round(fps, 2),
                 "timestamp": self._latest_timestamp,
+                "inference_seq": self._inference_seq,
             }
 
     def get_latest_jpeg(self) -> Optional[bytes]:

@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.config import settings
 from app.schemas.models import (
     ActionResponse,
+    AlarmMuteRequest,
     CalibrationResponse,
     ConfigSchema,
     ConfigUpdateRequest,
@@ -35,22 +36,8 @@ def _evaluate_fusion(ctx):
     serial_status = ctx.serial_service.get_status()
     sensor_snap = ctx.sensor_service.get_latest_snapshot()
     det = ctx.inference_service.get_latest_detections()
-    latest_jpeg = ctx.inference_service.get_latest_jpeg()
-
-    return ctx.fusion_service.evaluate(
-        camera_available=serial_status["camera_available"],
-        serial_connected=serial_status["serial_connected"],
-        simulation_active=serial_status["simulation_active"],
-        sensor_stale=sensor_snap["stale"],
-        sensor_calibrated=sensor_snap["calibrated"],
-        model_available=det["model_available"],
-        fire_confidence=det["fire_confidence"],
-        smoke_confidence=det["smoke_confidence"],
-        mq2_anomaly=sensor_snap["anomaly"],
-        mq2_raw=sensor_snap["mq2_raw"],
-        frame_id=sensor_snap["frame_id"],
-        latest_jpeg=latest_jpeg,
-    ), serial_status, sensor_snap, det
+    fusion = ctx.fusion_service.get_latest_evaluation()
+    return fusion, serial_status, sensor_snap, det
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -61,6 +48,7 @@ def get_health(request: Request):
     ok = (
         (serial_status["serial_connected"] or serial_status["simulation_active"])
         and serial_status["camera_available"]
+        and det["model_available"]
     )
     return HealthResponse(
         status="ok" if ok else "degraded",
@@ -93,6 +81,7 @@ def disconnect_device(request: Request):
     ctx = _get_state(request)
     ctx.serial_service.disconnect()
     ctx.sensor_service.clear_readings()
+    ctx.inference_service.invalidate()
     return ActionResponse(success=True, message="Serial device disconnected.")
 
 
@@ -141,6 +130,7 @@ def get_detections_latest(request: Request):
 def get_system_status(request: Request):
     ctx = _get_state(request)
     fusion, serial_status, sensor_snap, det = _evaluate_fusion(ctx)
+    alarm_status = ctx.alarm_service.get_status()
     return SystemStatusResponse(
         detection_state=fusion.detection_state,
         state_reason=fusion.state_reason,
@@ -154,7 +144,33 @@ def get_system_status(request: Request):
         sensor_calibrated=sensor_snap["calibrated"],
         simulation_active=serial_status["simulation_active"],
         last_transition_at=fusion.last_transition_at,
+        commanded_led_state=serial_status["commanded_led_state"],
+        commanded_led_char=serial_status["commanded_led_char"],
+        last_led_command_at=serial_status["last_led_command_at"],
+        led_hardware_verified=serial_status["led_hardware_verified"],
+        alarm_audible_active=alarm_status["audible_active"],
+        alarm_muted=alarm_status["muted"],
+        alarm_enabled=alarm_status["enabled"],
+        alarm_simulation_suppressed=alarm_status["simulation_suppressed"],
+        alarm_last_error=alarm_status["last_error"],
     )
+
+
+@router.post("/alarm/mute", response_model=ActionResponse)
+def set_alarm_mute(payload: AlarmMuteRequest, request: Request):
+    ctx = _get_state(request)
+    ctx.alarm_service.set_muted(payload.muted)
+    return ActionResponse(
+        success=True,
+        message="Laptop audible alarm muted." if payload.muted else "Laptop audible alarm unmuted.",
+    )
+
+
+@router.post("/alarm/test", response_model=ActionResponse)
+def test_alarm(request: Request):
+    ctx = _get_state(request)
+    ok, msg = ctx.alarm_service.trigger_test_alarm()
+    return ActionResponse(success=ok, message=msg)
 
 
 def _make_placeholder_jpeg(message: str = "NO CAMERA SIGNAL") -> bytes:
@@ -253,5 +269,8 @@ def update_config(payload: ConfigUpdateRequest, request: Request):
         ctx.serial_service.set_simulation_mode(bool(data["simulation_mode"]))
         if not data["simulation_mode"]:
             ctx.sensor_service.clear_readings()
+
+    if "alarm_enabled" in data:
+        ctx.alarm_service.set_enabled(bool(data["alarm_enabled"]))
 
     return ConfigSchema(**ctx.runtime_config)

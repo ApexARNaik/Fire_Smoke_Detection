@@ -31,7 +31,7 @@ export function EventHistoryPanel({ items, total }: EventHistoryPanelProps) {
               <th className="py-2 pr-3 font-medium">State</th>
               <th className="py-2 pr-3 font-medium">Reason</th>
               <th className="py-2 pr-3 font-medium">MQ-2</th>
-              <th className="py-2 pr-3 font-medium">Conf (F / S)</th>
+              <th className="py-2 pr-3 font-medium">Fire Conf</th>
               <th className="py-2 pr-3 font-medium">Source</th>
               <th className="py-2 font-medium">Snapshot</th>
             </tr>
@@ -75,8 +75,6 @@ export function EventHistoryPanel({ items, total }: EventHistoryPanelProps) {
                   </td>
                   <td className="whitespace-nowrap py-2 pr-3 font-mono text-slate-300">
                     {ev.fire_confidence != null ? `${(ev.fire_confidence * 100).toFixed(0)}%` : "—"}
-                    {" / "}
-                    {ev.smoke_confidence != null ? `${(ev.smoke_confidence * 100).toFixed(0)}%` : "—"}
                   </td>
                   <td className="whitespace-nowrap py-2 pr-3">
                     <span

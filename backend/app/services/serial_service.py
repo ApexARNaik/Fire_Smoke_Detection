@@ -18,6 +18,31 @@ from app.services.serial_protocol import (
 )
 
 
+LED_COMMAND_MAP: dict[str, bytes] = {
+    "NORMAL": b"G",
+    "SUSPECT": b"Y",
+    "ALARM": b"R",
+    "FAULT": b"F",
+}
+
+LED_LABEL_MAP: dict[str, str] = {
+    "NORMAL": "GREEN (G)",
+    "SUSPECT": "YELLOW (Y)",
+    "ALARM": "RED (R)",
+    "FAULT": "YELLOW BLINK (F)",
+}
+
+
+def state_to_led_command(state: str) -> bytes:
+    """Map a detection state to its single-byte ESP32 LED command."""
+    return LED_COMMAND_MAP.get(state.upper(), b"F")
+
+
+def state_to_led_label(state: str) -> str:
+    """Return a human-readable commanded LED label for a detection state."""
+    return LED_LABEL_MAP.get(state.upper(), "YELLOW BLINK (F)")
+
+
 @dataclass
 class FramePacket:
     frame_id: int
@@ -65,6 +90,15 @@ class SerialAcquisitionService:
         self._dropped_frames = 0
         self._invalid_frames = 0
         self._frame_timestamps: Deque[float] = deque(maxlen=30)
+
+        # LED command & heartbeat state (sole COM port owner serializes writes)
+        self._led_heartbeat_interval_s = 1.0
+        self._desired_led_state: str = "FAULT"
+        self._desired_led_cmd: bytes = b"F"
+        self._last_sent_led_cmd: Optional[bytes] = None
+        self._last_sent_led_state: str = "NONE"
+        self._last_led_sent_monotonic: float = 0.0
+        self._last_led_command_at: Optional[str] = None
 
         # Simulation state
         self._sim_start_time = time.monotonic()
@@ -157,11 +191,49 @@ class SerialAcquisitionService:
                     self._last_error = str(exc)
                 return False, f"Failed to connect to {self._port}: {exc}"
 
+    def set_desired_led_state(self, state: str) -> None:
+        """Thread-safely queue the desired LED state for transmission between camera frames."""
+        cmd = state_to_led_command(state)
+        norm = state.upper() if state.upper() in LED_COMMAND_MAP else "FAULT"
+        with self._data_lock:
+            self._desired_led_state = norm
+            self._desired_led_cmd = cmd
+
+    def _flush_pending_led_command_unlocked(self, ser: serial.Serial) -> None:
+        """
+        Send LED state byte on change or once per heartbeat interval.
+        Must be called ONLY while holding self._port_lock between camera transactions.
+        """
+        now_mono = time.monotonic()
+        with self._data_lock:
+            desired_cmd = self._desired_led_cmd
+            desired_state = self._desired_led_state
+            last_cmd = self._last_sent_led_cmd
+            last_mono = self._last_led_sent_monotonic
+
+        needs_send = (desired_cmd != last_cmd) or (
+            (now_mono - last_mono) >= self._led_heartbeat_interval_s
+        )
+        if not needs_send:
+            return
+
+        ser.write(desired_cmd)
+        ser.flush()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._data_lock:
+            self._last_sent_led_cmd = desired_cmd
+            self._last_sent_led_state = state_to_led_label(desired_state)
+            self._last_led_sent_monotonic = now_mono
+            self._last_led_command_at = now_iso
+
     def disconnect(self) -> None:
         with self._port_lock:
             self._close_serial_unlocked()
         with self._data_lock:
             self._connected = False
+            self._last_sent_led_cmd = None
+            self._last_sent_led_state = "NONE"
+            self._last_led_sent_monotonic = 0.0
             if not self._simulation_mode:
                 self._camera_available = False
                 self._latest_frame = None
@@ -206,6 +278,18 @@ class SerialAcquisitionService:
                 "invalid_frames": self._invalid_frames,
                 "last_error": self._last_error,
                 "latest_data_timestamp": latest_ts,
+                "commanded_led_state": (
+                    "NONE (Simulation Mode)"
+                    if self._simulation_mode
+                    else self._last_sent_led_state
+                ),
+                "commanded_led_char": (
+                    None
+                    if (self._simulation_mode or self._last_sent_led_cmd is None)
+                    else self._last_sent_led_cmd.decode("ascii")
+                ),
+                "last_led_command_at": self._last_led_command_at,
+                "led_hardware_verified": False,
             }
 
     def _run_loop(self) -> None:
@@ -232,6 +316,9 @@ class SerialAcquisitionService:
                 return
 
             try:
+                # Serialize LED command/heartbeat between camera transactions
+                self._flush_pending_led_command_unlocked(ser)
+
                 # Request one frame
                 ser.write(b"C")
                 ser.flush()

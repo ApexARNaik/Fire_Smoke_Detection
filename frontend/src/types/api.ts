@@ -81,6 +81,15 @@ export interface SystemStatusResponse {
   sensor_calibrated: boolean;
   simulation_active: boolean;
   last_transition_at: string | null;
+  commanded_led_state: string;
+  commanded_led_char: string | null;
+  last_led_command_at: string | null;
+  led_hardware_verified: boolean;
+  alarm_audible_active: boolean;
+  alarm_muted: boolean;
+  alarm_enabled: boolean;
+  alarm_simulation_suppressed: boolean;
+  alarm_last_error: string | null;
 }
 
 export interface EventItem {
