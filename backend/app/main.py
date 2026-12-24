@@ -38,6 +38,10 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         rolling_window=settings.mq2_rolling_window,
         anomaly_threshold=settings.mq2_anomaly_threshold,
         history_seconds=settings.mq2_history_seconds,
+        gas_saturation_threshold=settings.gas_saturation_threshold,
+        temp_threshold_c=settings.temp_threshold_c,
+        temp_rate_of_rise_threshold_c_per_min=settings.temp_rate_of_rise_threshold_c_per_min,
+        dht_stale_seconds=settings.dht_stale_seconds,
     )
 
     serial_service = SerialAcquisitionService(
@@ -54,6 +58,10 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
             timestamp_iso=packet.host_timestamp,
             frame_id=packet.frame_id,
             uptime_ms=packet.uptime_ms,
+            temperature_c=packet.temperature_c,
+            humidity_pct=packet.humidity_pct,
+            dht_valid=packet.dht_valid,
+            dht_age_ms=packet.dht_age_ms,
         )
 
     serial_service.set_on_frame_callback(on_frame)
@@ -74,6 +82,7 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         fire_alarm_confidence=settings.fusion_fire_alarm_confidence,
         persistence_seconds=settings.fusion_persistence_seconds,
         alarm_auto_clear_seconds=settings.alarm_auto_clear_seconds,
+        corroborated_gas_temp_alarm_enabled=settings.corroborated_gas_temp_alarm_enabled,
     )
     fusion_service.attach_services(
         serial_service=serial_service,
@@ -94,6 +103,9 @@ def create_app(simulation_override: bool | None = None) -> FastAPI:
         "simulation_mode": sim_mode,
         "alarm_enabled": settings.alarm_enabled,
         "alarm_auto_clear_seconds": settings.alarm_auto_clear_seconds,
+        "temp_threshold_c": settings.temp_threshold_c,
+        "temp_rate_of_rise_threshold_c_per_min": settings.temp_rate_of_rise_threshold_c_per_min,
+        "corroborated_gas_temp_alarm_enabled": settings.corroborated_gas_temp_alarm_enabled,
     }
 
     @asynccontextmanager

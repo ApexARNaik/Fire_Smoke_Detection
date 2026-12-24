@@ -18,15 +18,6 @@ function getInitialRoute(): "main" | "presentation" {
   return "main";
 }
 
-function formatUptimeMs(ms: number | null | undefined): string | null {
-  if (ms == null || ms < 0) return null;
-  const totalSec = Math.floor(ms / 1000);
-  const hrs = Math.floor(totalSec / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-}
-
 export function App() {
   const [route, setRoute] = useState<"main" | "presentation">(getInitialRoute);
   const {
@@ -119,11 +110,15 @@ export function App() {
             mq2Calibrated,
             mq2Anomaly,
             mq2Stale,
+            gasSaturated: Boolean(!mq2Stale && telemetry?.gas_saturated),
+            temperatureC: telemetry?.temperature_c ?? null,
+            humidityPct: telemetry?.humidity_pct ?? null,
+            dhtValid: Boolean(telemetry?.dht_valid),
+            dhtStale: Boolean(telemetry?.dht_stale ?? true),
+            tempRateOfRise: telemetry?.temp_rate_of_rise ?? null,
+            tempAnomaly: Boolean(telemetry?.temp_anomaly),
             alertLatencyMs: detections?.inference_latency_ms ?? null,
             cameraFps: systemStatus?.camera_fps ?? null,
-            uptimeFormatted: !mq2Stale
-              ? formatUptimeMs(telemetry?.device_uptime_ms)
-              : null,
           }}
         />
 
@@ -160,7 +155,11 @@ export function App() {
               mq2ThresholdLine={mq2ThresholdLine}
               mq2Calibrated={mq2Calibrated}
               mq2Stale={mq2Stale}
-              temperatureC={null}
+              temperatureC={telemetry?.temperature_c ?? null}
+              humidityPct={telemetry?.humidity_pct ?? null}
+              tempRateOfRise={telemetry?.temp_rate_of_rise ?? null}
+              dhtValid={Boolean(telemetry?.dht_valid)}
+              dhtStale={Boolean(telemetry?.dht_stale ?? true)}
               reason={
                 backendReachable
                   ? (systemStatus?.state_reason ?? "Waiting for system status...")

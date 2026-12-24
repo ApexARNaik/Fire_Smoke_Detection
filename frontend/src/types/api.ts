@@ -20,6 +20,8 @@ export interface SerialPortInfo {
 
 export interface TelemetryLatest {
   mq2_raw: number | null;
+  gas_sensor_type?: string;
+  gas_saturated?: boolean;
   rolling_avg: number | null;
   baseline: number | null;
   threshold: number;
@@ -30,6 +32,15 @@ export interface TelemetryLatest {
   host_timestamp: string | null;
   stale: boolean;
   simulation_active: boolean;
+  temperature_c?: number | null;
+  humidity_pct?: number | null;
+  dht_valid?: boolean;
+  dht_age_ms?: number | null;
+  dht_stale?: boolean;
+  temp_rate_of_rise?: number | null;
+  temp_anomaly?: boolean;
+  temp_threshold_c?: number;
+  temp_rate_of_rise_threshold_c_per_min?: number;
 }
 
 export interface TelemetryHistoryPoint {
@@ -39,6 +50,9 @@ export interface TelemetryHistoryPoint {
   baseline: number | null;
   threshold_line: number | null;
   anomaly: boolean;
+  temperature_c?: number | null;
+  humidity_pct?: number | null;
+  dht_valid?: boolean;
 }
 
 export interface TelemetryHistoryResponse {
@@ -118,6 +132,8 @@ export interface EventItem {
   frame_id: number | null;
   snapshot_path: string | null;
   source_mode: string;
+  temperature_c?: number | null;
+  humidity_pct?: number | null;
 }
 
 export interface EventsResponse {

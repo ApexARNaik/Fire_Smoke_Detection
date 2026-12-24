@@ -43,7 +43,7 @@ class Settings(BaseSettings):
         description="Detection confidence threshold (unvalidated default)",
     )
 
-    # MQ-2 sensor settings (unvalidated demonstration defaults)
+    # Gas sensor settings (MQ-135 on GPIO14; unvalidated demonstration defaults)
     mq2_rolling_window: int = Field(default=10, ge=1, le=100)
     mq2_anomaly_threshold: int = Field(
         default=250,
@@ -52,6 +52,17 @@ class Settings(BaseSettings):
         description="Baseline-relative ADC delta threshold (unvalidated default)",
     )
     mq2_history_seconds: int = Field(default=60, ge=10, le=600)
+    gas_saturation_threshold: int = Field(
+        default=3950,
+        ge=3000,
+        le=4095,
+        description="ADC level above which baseline calibration is rejected as saturated",
+    )
+
+    # DHT11 temperature & humidity settings (GPIO13; unvalidated demonstration defaults)
+    temp_threshold_c: float = Field(default=45.0, ge=20.0, le=120.0)
+    temp_rate_of_rise_threshold_c_per_min: float = Field(default=4.0, ge=0.5, le=60.0)
+    dht_stale_seconds: float = Field(default=10.0, ge=3.0, le=120.0)
 
     # Sensor fusion settings (unvalidated demonstration defaults)
     fusion_fire_alarm_confidence: float = Field(
@@ -65,6 +76,10 @@ class Settings(BaseSettings):
         ge=0.0,
         le=30.0,
         description="Persistence duration before escalating to ALARM (unvalidated default)",
+    )
+    corroborated_gas_temp_alarm_enabled: bool = Field(
+        default=True,
+        description="Allow persistent MQ-135 gas + DHT11 temperature anomalies to trigger ALARM",
     )
 
     # Laptop audible alarm settings

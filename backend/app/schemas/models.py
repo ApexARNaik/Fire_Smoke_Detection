@@ -30,6 +30,8 @@ class ActionResponse(BaseModel):
 
 class TelemetryLatest(BaseModel):
     mq2_raw: Optional[int] = None
+    gas_sensor_type: str = "MQ-135"
+    gas_saturated: bool = False
     rolling_avg: Optional[float] = None
     baseline: Optional[float] = None
     threshold: int
@@ -40,6 +42,15 @@ class TelemetryLatest(BaseModel):
     host_timestamp: Optional[str] = None
     stale: bool
     simulation_active: bool
+    temperature_c: Optional[float] = None
+    humidity_pct: Optional[float] = None
+    dht_valid: bool = False
+    dht_age_ms: Optional[int] = None
+    dht_stale: bool = True
+    temp_rate_of_rise: Optional[float] = None
+    temp_anomaly: bool = False
+    temp_threshold_c: float = 45.0
+    temp_rate_of_rise_threshold_c_per_min: float = 4.0
 
 
 class TelemetryHistoryPoint(BaseModel):
@@ -49,6 +60,9 @@ class TelemetryHistoryPoint(BaseModel):
     baseline: Optional[float] = None
     threshold_line: Optional[float] = None
     anomaly: bool
+    temperature_c: Optional[float] = None
+    humidity_pct: Optional[float] = None
+    dht_valid: bool = False
 
 
 class TelemetryHistoryResponse(BaseModel):
@@ -132,6 +146,8 @@ class EventItem(BaseModel):
     frame_id: Optional[int] = None
     snapshot_path: Optional[str] = None
     source_mode: str
+    temperature_c: Optional[float] = None
+    humidity_pct: Optional[float] = None
 
 
 class EventsResponse(BaseModel):
@@ -161,6 +177,9 @@ class ConfigSchema(BaseModel):
     simulation_mode: bool
     alarm_enabled: bool = True
     alarm_auto_clear_seconds: float = 0.0
+    temp_threshold_c: float = 45.0
+    temp_rate_of_rise_threshold_c_per_min: float = 4.0
+    corroborated_gas_temp_alarm_enabled: bool = True
     unvalidated_defaults_notice: str = (
         "Thresholds are unvalidated academic prototype defaults; calibrate before use."
     )
@@ -178,3 +197,6 @@ class ConfigUpdateRequest(BaseModel):
     simulation_mode: Optional[bool] = None
     alarm_enabled: Optional[bool] = None
     alarm_auto_clear_seconds: Optional[float] = Field(default=None, ge=0.0, le=300.0)
+    temp_threshold_c: Optional[float] = Field(default=None, ge=20.0, le=120.0)
+    temp_rate_of_rise_threshold_c_per_min: Optional[float] = Field(default=None, ge=0.5, le=60.0)
+    corroborated_gas_temp_alarm_enabled: Optional[bool] = None

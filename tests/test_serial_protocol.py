@@ -146,3 +146,33 @@ def test_resync_serial_stream_recovers_with_pong():
     ok = resync_serial_stream(write_fn, read_fn, drain_fn, settle_s=0.0)
     assert ok is True
     assert writes == [b"P"]
+
+
+def test_frame2_extended_parsing_valid_and_invalid_dht11():
+    jpeg = _make_valid_jpeg()
+    # Valid FRAME2
+    hdr = f"FRAME2,12,{len(jpeg)},1520,45000,31.40,54.20,1,850\n".encode("ascii")
+    stream = FragmentedStream(hdr + jpeg, max_chunk=13)
+    kind, parsed = read_frame_packet(stream.read_byte, stream.read)
+    assert kind == "FRAME"
+    assert parsed is not None
+    assert parsed.header.protocol_version == 2
+    assert parsed.header.mq2_raw == 1520
+    assert parsed.header.temperature_c == 31.40
+    assert parsed.header.humidity_pct == 54.20
+    assert parsed.header.dht_valid is True
+    assert parsed.header.dht_age_ms == 850
+
+    # dht_valid=0 -> temperature/humidity cleared to None
+    hdr_inv = f"FRAME2,13,{len(jpeg)},1530,46000,0.00,0.00,0,0\n".encode("ascii")
+    stream_inv = FragmentedStream(hdr_inv + jpeg, max_chunk=13)
+    kind2, parsed2 = read_frame_packet(stream_inv.read_byte, stream_inv.read)
+    assert kind2 == "FRAME"
+    assert parsed2 is not None
+    assert parsed2.header.dht_valid is False
+    assert parsed2.header.temperature_c is None
+    assert parsed2.header.humidity_pct is None
+
+    # Out-of-range humidity when dht_valid=1 -> rejected
+    with pytest.raises(SerialProtocolError):
+        parse_header_line(b"FRAME2,14,1024,1500,47000,28.0,120.0,1,100\n")

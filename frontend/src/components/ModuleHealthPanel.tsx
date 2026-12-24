@@ -49,7 +49,8 @@ export function ModuleHealthPanel({
   const baud = config?.serial_baudrate ?? 921600;
   const camOk = Boolean(backendReachable && health?.camera_available);
   const serialOk = Boolean(backendReachable && health?.serial_connected);
-  const mq2Ok = Boolean(backendReachable && telemetry && !telemetry.stale && telemetry.mq2_raw != null);
+  const gasOk = Boolean(backendReachable && telemetry && !telemetry.stale && telemetry.mq2_raw != null);
+  const dhtOk = Boolean(backendReachable && telemetry && !telemetry.stale && telemetry.dht_valid && !telemetry.dht_stale);
   const modelOk = Boolean(backendReachable && health?.model_available);
 
   const modules: { name: string; detail: string; status: ChipStatus }[] = [
@@ -60,8 +61,13 @@ export function ModuleHealthPanel({
     },
     {
       name: "Gas Sensor Module",
-      detail: "MQ-2 Analog · GPIO14 (ADC2_CH6)",
-      status: mq2Ok ? "ONLINE" : "OFFLINE",
+      detail: "MQ-135 Analog · GPIO14 (ADC2_CH6)",
+      status: gasOk ? "ONLINE" : "OFFLINE",
+    },
+    {
+      name: "Temp / Humidity Module",
+      detail: "DHT11 Digital · GPIO13",
+      status: dhtOk ? "ONLINE" : "OFFLINE",
     },
     {
       name: "Serial / UART Link",
@@ -94,7 +100,7 @@ export function ModuleHealthPanel({
       value: modelOk ? "fire_smoke.pt (Loaded)" : "Model Not Loaded",
     },
     {
-      label: "MQ-2 Baseline",
+      label: "MQ-135 Baseline",
       value:
         telemetry?.calibrated && telemetry.baseline != null
           ? `${telemetry.baseline.toFixed(1)} ADC`

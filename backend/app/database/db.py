@@ -39,10 +39,17 @@ class Database:
                         smoke_confidence REAL,
                         frame_id INTEGER,
                         snapshot_path TEXT,
-                        source_mode TEXT NOT NULL
+                        source_mode TEXT NOT NULL,
+                        temperature_c REAL,
+                        humidity_pct REAL
                     )
                     """
                 )
+                for col_def in ("temperature_c REAL", "humidity_pct REAL"):
+                    try:
+                        conn.execute(f"ALTER TABLE events ADD COLUMN {col_def}")
+                    except sqlite3.OperationalError:
+                        pass
                 conn.commit()
 
     def save_snapshot(self, jpeg_bytes: Optional[bytes], frame_id: Optional[int]) -> Optional[str]:
@@ -69,6 +76,8 @@ class Database:
         frame_id: Optional[int],
         snapshot_path: Optional[str],
         source_mode: str,
+        temperature_c: Optional[float] = None,
+        humidity_pct: Optional[float] = None,
         timestamp: Optional[str] = None,
     ) -> int:
         ts = timestamp or datetime.now(timezone.utc).isoformat()
@@ -79,8 +88,8 @@ class Database:
                     INSERT INTO events (
                         timestamp, event_type, severity, previous_state, new_state,
                         reason, mq2_raw, fire_confidence, smoke_confidence,
-                        frame_id, snapshot_path, source_mode
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        frame_id, snapshot_path, source_mode, temperature_c, humidity_pct
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         ts,
@@ -95,6 +104,8 @@ class Database:
                         frame_id,
                         snapshot_path,
                         source_mode,
+                        temperature_c,
+                        humidity_pct,
                     ),
                 )
                 conn.commit()
@@ -109,7 +120,7 @@ class Database:
                     """
                     SELECT id, timestamp, event_type, severity, previous_state, new_state,
                            reason, mq2_raw, fire_confidence, smoke_confidence,
-                           frame_id, snapshot_path, source_mode
+                           frame_id, snapshot_path, source_mode, temperature_c, humidity_pct
                     FROM events
                     ORDER BY id DESC
                     LIMIT ? OFFSET ?

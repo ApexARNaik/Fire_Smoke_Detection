@@ -289,16 +289,30 @@ def update_config(payload: ConfigUpdateRequest, request: Request):
     if "yolo_confidence_threshold" in data:
         ctx.inference_service.set_confidence_threshold(data["yolo_confidence_threshold"])
 
-    if "mq2_anomaly_threshold" in data or "mq2_rolling_window" in data:
+    if (
+        "mq2_anomaly_threshold" in data
+        or "mq2_rolling_window" in data
+        or "temp_threshold_c" in data
+        or "temp_rate_of_rise_threshold_c_per_min" in data
+    ):
         ctx.sensor_service.update_config(
             rolling_window=data.get("mq2_rolling_window"),
             anomaly_threshold=data.get("mq2_anomaly_threshold"),
+            temp_threshold_c=data.get("temp_threshold_c"),
+            temp_rate_of_rise_threshold_c_per_min=data.get("temp_rate_of_rise_threshold_c_per_min"),
         )
 
-    if "fusion_fire_alarm_confidence" in data or "fusion_persistence_seconds" in data:
+    if (
+        "fusion_fire_alarm_confidence" in data
+        or "fusion_persistence_seconds" in data
+        or "alarm_auto_clear_seconds" in data
+        or "corroborated_gas_temp_alarm_enabled" in data
+    ):
         ctx.fusion_service.update_config(
             fire_alarm_confidence=data.get("fusion_fire_alarm_confidence"),
             persistence_seconds=data.get("fusion_persistence_seconds"),
+            alarm_auto_clear_seconds=data.get("alarm_auto_clear_seconds"),
+            corroborated_gas_temp_alarm_enabled=data.get("corroborated_gas_temp_alarm_enabled"),
         )
 
     if "simulation_mode" in data:
@@ -311,10 +325,5 @@ def update_config(payload: ConfigUpdateRequest, request: Request):
 
     if "capture_interval_s" in data:
         ctx.serial_service.set_capture_interval(float(data["capture_interval_s"]))
-
-    if "alarm_auto_clear_seconds" in data:
-        ctx.fusion_service.update_config(
-            alarm_auto_clear_seconds=float(data["alarm_auto_clear_seconds"])
-        )
 
     return ConfigSchema(**ctx.runtime_config)

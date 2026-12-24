@@ -10,6 +10,10 @@ interface FusionPanelProps {
   mq2Calibrated?: boolean;
   mq2Stale?: boolean;
   temperatureC?: number | null;
+  humidityPct?: number | null;
+  tempRateOfRise?: number | null;
+  dhtValid?: boolean;
+  dhtStale?: boolean;
   reason: string;
 }
 
@@ -22,13 +26,18 @@ export function FusionPanel({
   mq2Calibrated = true,
   mq2Stale = false,
   temperatureC = null,
+  humidityPct = null,
+  tempRateOfRise = null,
+  dhtValid = true,
+  dhtStale = false,
   reason,
 }: FusionPanelProps) {
   const isAlarm = state === "ALARM";
   const isNormal = state === "NORMAL";
   const isFault = state === "FAULT";
 
-  const mq2Valid = !mq2Stale && mq2Raw != null;
+  const gasValid = !mq2Stale && mq2Raw != null;
+  const dhtOk = !mq2Stale && dhtValid && !dhtStale && temperatureC != null;
 
   return (
     <section
@@ -109,10 +118,10 @@ export function FusionPanel({
         <div className="rounded-md border border-slate-800 bg-[#090f1d] p-2.5 text-xs">
           <div className="flex items-center gap-1.5 text-slate-400">
             <Gauge className="h-3.5 w-3.5 text-amber-400" />
-            Gas Sensor Status
+            MQ-135 Gas Status
           </div>
           <div className="mt-1 font-medium text-slate-100">
-            {!mq2Valid
+            {!gasValid
               ? "N/A (Unavailable)"
               : `${mq2Raw} ADC (${
                   !mq2Calibrated || mq2ThresholdLine == null
@@ -127,12 +136,13 @@ export function FusionPanel({
         <div className="rounded-md border border-slate-800 bg-[#090f1d] p-2.5 text-xs">
           <div className="flex items-center gap-1.5 text-slate-400">
             <Thermometer className="h-3.5 w-3.5 text-rose-400" />
-            Temperature Trend
+            DHT11 Temp &amp; Humidity
           </div>
           <div className="mt-1 font-medium text-slate-100">
-            {temperatureC != null
-              ? `${temperatureC.toFixed(1)}°C (${temperatureC >= 35 ? "Rising Gradient" : "Stable"})`
-              : "Unavailable (Not Connected)"}
+            {dhtOk
+              ? `${temperatureC!.toFixed(1)}°C · ${humidityPct != null ? `${humidityPct.toFixed(0)}%` : "—"}` +
+                (tempRateOfRise != null ? ` (${tempRateOfRise >= 0 ? "+" : ""}${tempRateOfRise.toFixed(1)}°C/m)` : "")
+              : "Invalid / Stale"}
           </div>
         </div>
 

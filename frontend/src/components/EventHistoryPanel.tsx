@@ -30,7 +30,8 @@ export function EventHistoryPanel({ items, total }: EventHistoryPanelProps) {
               <th className="py-2 pr-3 font-medium">Type</th>
               <th className="py-2 pr-3 font-medium">State</th>
               <th className="py-2 pr-3 font-medium">Reason</th>
-              <th className="py-2 pr-3 font-medium">MQ-2</th>
+              <th className="py-2 pr-3 font-medium">MQ-135</th>
+              <th className="py-2 pr-3 font-medium">Temp / Hum</th>
               <th className="py-2 pr-3 font-medium">Fire Conf</th>
               <th className="py-2 pr-3 font-medium">Source</th>
               <th className="py-2 font-medium">Snapshot</th>
@@ -39,7 +40,7 @@ export function EventHistoryPanel({ items, total }: EventHistoryPanelProps) {
           <tbody className="divide-y divide-slate-800/70">
             {items.length === 0 ? (
               <tr>
-                <td colSpan={8} className="py-6 text-center text-slate-500">
+                <td colSpan={9} className="py-6 text-center text-slate-500">
                   No state transitions or alarm events recorded yet.
                 </td>
               </tr>
@@ -72,6 +73,11 @@ export function EventHistoryPanel({ items, total }: EventHistoryPanelProps) {
                   </td>
                   <td className="whitespace-nowrap py-2 pr-3 font-mono text-slate-300">
                     {ev.mq2_raw ?? "—"}
+                  </td>
+                  <td className="whitespace-nowrap py-2 pr-3 font-mono text-slate-300">
+                    {ev.temperature_c != null ? `${ev.temperature_c.toFixed(1)}°C` : "—"}
+                    {" / "}
+                    {ev.humidity_pct != null ? `${ev.humidity_pct.toFixed(0)}%` : "—"}
                   </td>
                   <td className="whitespace-nowrap py-2 pr-3 font-mono text-slate-300">
                     {ev.fire_confidence != null ? `${(ev.fire_confidence * 100).toFixed(0)}%` : "—"}

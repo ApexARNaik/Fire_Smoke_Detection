@@ -24,10 +24,10 @@ class FusionEvaluation:
 
 class FusionService:
     """
-    Configurable rule-based sensor fusion decision engine (fire-only vision + MQ-2 gas).
-    Maintains separate confirmed alarm state and device health so a fault never
-    silently clears an active fire alarm. Runs continuously in an independent
-    background worker thread.
+    3-modality rule-based sensor fusion decision engine:
+      1. Fire-only YOLO visual detection
+      2. MQ-135 gas anomaly (baseline-relative ADC)
+      3. DHT11 temperature & temperature rate-of-rise (humidity alone never triggers fire)
     """
 
     def __init__(
@@ -36,6 +36,7 @@ class FusionService:
         fire_alarm_confidence: float = 0.65,
         persistence_seconds: float = 2.0,
         alarm_auto_clear_seconds: float = 0.0,
+        corroborated_gas_temp_alarm_enabled: bool = True,
         poll_interval_s: float = 0.2,
     ) -> None:
         self._db = db
@@ -43,20 +44,25 @@ class FusionService:
         self._fire_alarm_confidence = fire_alarm_confidence
         self._persistence_seconds = persistence_seconds
         self._alarm_auto_clear_seconds = alarm_auto_clear_seconds
+        self._corroborated_gas_temp_alarm_enabled = corroborated_gas_temp_alarm_enabled
         self._poll_interval_s = poll_interval_s
 
         self._current_state: DetectionState = "FAULT"
         self._state_reason: str = "System initializing; waiting for hardware or simulation stream."
         self._device_health: DeviceHealth = "FAULT"
-        self._health_reason: str = "Camera and sensor disconnected."
+        self._health_reason: str = "Camera and sensors disconnected."
         self._alarm_status: AlarmStatus = "NONE"
-        self._alarm_reason: str = "No fire or gas anomaly active."
+        self._alarm_reason: str = "No fire, gas, or temperature anomaly active."
         self._last_transition_at: Optional[str] = None
 
         self._fire_persist_start: Optional[float] = None
         self._fire_persist_elapsed: float = 0.0
         self._last_inference_seq: Optional[int] = None
         self._last_eval_fire_active: bool = False
+
+        # Separate persistence for corroborated MQ-135 + DHT11 temperature alarm
+        self._gas_temp_persist_start: Optional[float] = None
+        self._gas_temp_persist_elapsed: float = 0.0
 
         # Confirmed alarm latching & sustained-negative auto-clear tracking
         self._confirmed_alarm_active: bool = False
@@ -122,12 +128,17 @@ class FusionService:
             fire_confidence=det["fire_confidence"],
             mq2_anomaly=sensor_snap["anomaly"],
             mq2_raw=sensor_snap["mq2_raw"],
+            dht_valid=sensor_snap.get("dht_valid", False),
+            dht_stale=sensor_snap.get("dht_stale", True),
+            temperature_c=sensor_snap.get("temperature_c"),
+            humidity_pct=sensor_snap.get("humidity_pct"),
+            temp_rate_of_rise=sensor_snap.get("temp_rate_of_rise"),
+            temp_anomaly=sensor_snap.get("temp_anomaly", False),
             frame_id=sensor_snap["frame_id"],
             latest_jpeg=latest_jpeg,
             inference_seq=det.get("inference_seq"),
         )
 
-        # Synchronize physical LED command and laptop audible alarm
         self._serial_service.set_desired_led_state(eval_res.detection_state)
         if self._alarm_service is not None:
             self._alarm_service.update_alarm_state(
@@ -146,6 +157,8 @@ class FusionService:
             self._fire_persist_start = None
             self._fire_persist_elapsed = 0.0
             self._last_eval_fire_active = False
+            self._gas_temp_persist_start = None
+            self._gas_temp_persist_elapsed = 0.0
             self._negative_clear_start = None
             self._negative_clear_elapsed = 0.0
             self._alarm_status = "NONE"
@@ -193,6 +206,7 @@ class FusionService:
         fire_alarm_confidence: Optional[float] = None,
         persistence_seconds: Optional[float] = None,
         alarm_auto_clear_seconds: Optional[float] = None,
+        corroborated_gas_temp_alarm_enabled: Optional[bool] = None,
     ) -> None:
         with self._lock:
             if fire_alarm_confidence is not None:
@@ -201,6 +215,8 @@ class FusionService:
                 self._persistence_seconds = persistence_seconds
             if alarm_auto_clear_seconds is not None:
                 self._alarm_auto_clear_seconds = alarm_auto_clear_seconds
+            if corroborated_gas_temp_alarm_enabled is not None:
+                self._corroborated_gas_temp_alarm_enabled = corroborated_gas_temp_alarm_enabled
 
     def evaluate(
         self,
@@ -220,9 +236,17 @@ class FusionService:
         inference_valid: bool = True,
         inference_failure_reason: Optional[str] = None,
         inference_seq: Optional[int] = None,
+        dht_valid: bool = True,
+        dht_stale: bool = False,
+        temperature_c: Optional[float] = None,
+        humidity_pct: Optional[float] = None,
+        temp_rate_of_rise: Optional[float] = None,
+        temp_anomaly: bool = False,
     ) -> FusionEvaluation:
         now_mono = time.monotonic()
         with self._lock:
+            dht_ok = dht_valid and not dht_stale
+
             # 1. Evaluate device health independently
             link_ok = simulation_active or serial_connected
             if not link_ok or not camera_available or sensor_stale:
@@ -232,8 +256,8 @@ class FusionService:
                 elif not camera_available:
                     health_reason = "Camera frame stream unavailable."
                 else:
-                    health_reason = "MQ-2 telemetry is stale (>5s without update)."
-            elif not model_available or not inference_valid or not sensor_calibrated:
+                    health_reason = "Sensor telemetry is stale (>5s without update)."
+            elif not model_available or not inference_valid or not sensor_calibrated or not dht_ok:
                 device_health = "DEGRADED"
                 parts = []
                 if not model_available:
@@ -241,13 +265,15 @@ class FusionService:
                 elif not inference_valid:
                     parts.append(inference_failure_reason or "Inference result invalid/unavailable")
                 if not sensor_calibrated:
-                    parts.append("MQ-2 uncalibrated (cannot confirm normal gas conditions)")
+                    parts.append("MQ-135 uncalibrated (cannot confirm normal gas conditions)")
+                if not dht_ok:
+                    parts.append("DHT11 reading invalid or stale")
                 health_reason = "; ".join(parts)
             else:
                 device_health = "OK"
-                health_reason = "Camera, MQ-2 sensor, and fire-only YOLO model operational."
+                health_reason = "Camera, MQ-135, DHT11, and fire-only YOLO model operational."
 
-            # 2. Evaluate fresh inference evidence (never fabricate from invalid/stale frames)
+            # 2. Evaluate fresh inference evidence
             vision_usable = camera_available and model_available and inference_valid
             if not vision_usable:
                 self._fire_persist_start = None
@@ -279,7 +305,26 @@ class FusionService:
                     self._last_eval_fire_active = False
 
             fire_elapsed = self._fire_persist_elapsed if self._last_eval_fire_active else 0.0
-            valid_mq2_anomaly = mq2_anomaly and not sensor_stale
+            valid_mq135_anomaly = mq2_anomaly and not sensor_stale
+            valid_temp_anomaly = temp_anomaly and dht_ok and not sensor_stale
+
+            # Separate persistence for corroborated MQ-135 + DHT11 temperature alarm
+            if self._corroborated_gas_temp_alarm_enabled and valid_mq135_anomaly and valid_temp_anomaly:
+                if self._gas_temp_persist_start is None:
+                    self._gas_temp_persist_start = now_mono
+                    self._gas_temp_persist_elapsed = 0.0
+                else:
+                    self._gas_temp_persist_elapsed = now_mono - self._gas_temp_persist_start
+            else:
+                self._gas_temp_persist_start = None
+                self._gas_temp_persist_elapsed = 0.0
+
+            corroborated_gas_temp_alarm = (
+                self._corroborated_gas_temp_alarm_enabled
+                and valid_mq135_anomaly
+                and valid_temp_anomaly
+                and self._gas_temp_persist_elapsed >= self._persistence_seconds
+            )
 
             # 3. Alarm confirmation & preservation across faults
             if high_conf_fire and fire_elapsed >= self._persistence_seconds:
@@ -288,22 +333,38 @@ class FusionService:
                     f"Persistent high-confidence fire detection ({effective_fire_conf:.2f} >= "
                     f"{self._fire_alarm_confidence:.2f} for {fire_elapsed:.1f}s)"
                 )
-                if valid_mq2_anomaly:
-                    reason += f", corroborated by elevated MQ-2 gas reading (ADC={mq2_raw})."
+                extra = []
+                if valid_mq135_anomaly:
+                    extra.append(f"MQ-135 gas anomaly (ADC={mq2_raw})")
+                if valid_temp_anomaly and temperature_c is not None:
+                    extra.append(f"DHT11 temp={temperature_c:.1f}°C")
+                if extra:
+                    reason += ", corroborated by " + " & ".join(extra) + "."
                 else:
                     reason += "."
                 self._confirmed_alarm_reason = reason
                 self._negative_clear_start = None
                 self._negative_clear_elapsed = 0.0
+            elif corroborated_gas_temp_alarm:
+                self._confirmed_alarm_active = True
+                ror_str = f", RoR={temp_rate_of_rise:.1f}°C/min" if temp_rate_of_rise is not None else ""
+                self._confirmed_alarm_reason = (
+                    f"Persistent corroborated MQ-135 gas anomaly (ADC={mq2_raw}) and "
+                    f"DHT11 temperature anomaly ({temperature_c:.1f}°C{ror_str}) "
+                    f"for {self._gas_temp_persist_elapsed:.1f}s."
+                )
+                self._negative_clear_start = None
+                self._negative_clear_elapsed = 0.0
             elif self._confirmed_alarm_active:
-                # Only allow automatic clearing on valid, fresh, sustained negative evidence
                 all_valid_negative = (
                     self._alarm_auto_clear_seconds > 0.0
                     and link_ok
                     and vision_usable
                     and not sensor_stale
+                    and dht_ok
                     and effective_fire_conf == 0.0
-                    and not valid_mq2_anomaly
+                    and not valid_mq135_anomaly
+                    and not valid_temp_anomaly
                 )
                 if all_valid_negative and (inference_seq is None or inference_seq != self._last_clear_seq):
                     self._last_clear_seq = inference_seq
@@ -324,19 +385,24 @@ class FusionService:
             if self._confirmed_alarm_active:
                 alarm_status: AlarmStatus = "ALARM"
                 alarm_reason = self._confirmed_alarm_reason
-            elif has_fire or valid_mq2_anomaly:
+            elif has_fire or valid_mq135_anomaly or valid_temp_anomaly:
                 alarm_status = "SUSPECT"
                 reasons = []
                 if has_fire:
                     reasons.append(f"unconfirmed visual fire ({effective_fire_conf:.2f})")
-                if valid_mq2_anomaly:
-                    reasons.append(f"MQ-2 gas anomaly (ADC={mq2_raw})")
+                if valid_mq135_anomaly:
+                    reasons.append(f"MQ-135 gas anomaly (ADC={mq2_raw})")
+                if valid_temp_anomaly:
+                    t_desc = f"{temperature_c:.1f}°C" if temperature_c is not None else "elevated"
+                    if temp_rate_of_rise is not None:
+                        t_desc += f", RoR={temp_rate_of_rise:.1f}°C/min"
+                    reasons.append(f"DHT11 temperature anomaly ({t_desc})")
                 alarm_reason = "Suspicious indicator(s): " + ", ".join(reasons) + "."
             else:
                 alarm_status = "NONE"
-                alarm_reason = "No fire or gas anomaly detected."
+                alarm_reason = "No fire, gas, or temperature anomaly detected."
 
-            # 4. Combine into overall detection_state (active ALARM preserved through faults)
+            # 4. Combine into overall detection_state
             if alarm_status == "ALARM":
                 new_state: DetectionState = "ALARM"
                 state_reason = alarm_reason
@@ -358,11 +424,14 @@ class FusionService:
             elif not sensor_calibrated:
                 new_state = "FAULT"
                 state_reason = (
-                    "MQ-2 sensor uncalibrated — establish baseline before confirming NORMAL state."
+                    "MQ-135 sensor uncalibrated — establish baseline before confirming NORMAL state."
                 )
+            elif not dht_ok:
+                new_state = "FAULT"
+                state_reason = "DHT11 temperature/humidity invalid or stale — cannot confirm NORMAL state."
             else:
                 new_state = "NORMAL"
-                state_reason = "Camera, fire-only YOLO model, and calibrated MQ-2 nominal."
+                state_reason = "Camera, fire-only YOLO, MQ-135, and DHT11 nominal."
 
             # 5. Record state transitions in SQLite
             if new_state != self._current_state:
@@ -395,6 +464,8 @@ class FusionService:
                     frame_id=frame_id,
                     snapshot_path=snapshot_path,
                     source_mode=source_mode,
+                    temperature_c=temperature_c,
+                    humidity_pct=humidity_pct,
                     timestamp=ts,
                 )
 

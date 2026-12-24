@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import math
 import time
 from typing import Callable, Optional, Tuple
 import cv2
@@ -34,8 +35,13 @@ class SerialProtocolError(Exception):
 class FrameHeader:
     frame_id: int
     jpeg_size: int
-    mq2_raw: int
+    mq2_raw: int  # Generic 12-bit gas ADC reading (MQ-135 on GPIO14; field name kept for compatibility)
     uptime_ms: int
+    protocol_version: int = 1
+    temperature_c: Optional[float] = None
+    humidity_pct: Optional[float] = None
+    dht_valid: bool = False
+    dht_age_ms: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -77,12 +83,17 @@ def parse_header_line(raw_line: bytes) -> Tuple[str, Optional[FrameHeader]]:
     if text.startswith("ERR,"):
         return "ERR", None
 
-    if not text.startswith("FRAME,"):
+    is_v2 = text.startswith("FRAME2,")
+    is_v1 = text.startswith("FRAME,")
+    if not is_v1 and not is_v2:
         raise SerialProtocolError(f"Unexpected header prefix: {text[:64]}")
 
     parts = text.split(",")
-    if len(parts) != 5:
-        raise SerialProtocolError(f"Malformed FRAME header field count ({len(parts)}): {text}")
+    expected_fields = 9 if is_v2 else 5
+    if len(parts) != expected_fields:
+        raise SerialProtocolError(
+            f"Malformed {'FRAME2' if is_v2 else 'FRAME'} header field count ({len(parts)}): {text}"
+        )
 
     try:
         frame_id = int(parts[1])
@@ -102,17 +113,56 @@ def parse_header_line(raw_line: bytes) -> Tuple[str, Optional[FrameHeader]]:
 
     if mq2_raw < MIN_ADC_VALUE or mq2_raw > MAX_ADC_VALUE:
         raise SerialProtocolError(
-            f"Invalid mq2_raw {mq2_raw} (must be {MIN_ADC_VALUE}..{MAX_ADC_VALUE})"
+            f"Invalid gas ADC reading {mq2_raw} (must be {MIN_ADC_VALUE}..{MAX_ADC_VALUE})"
         )
 
     if uptime_ms < 0:
         raise SerialProtocolError(f"Negative uptime_ms: {uptime_ms}")
+
+    if not is_v2:
+        return "FRAME", FrameHeader(
+            frame_id=frame_id,
+            jpeg_size=jpeg_size,
+            mq2_raw=mq2_raw,
+            uptime_ms=uptime_ms,
+            protocol_version=1,
+        )
+
+    try:
+        raw_temp = float(parts[5])
+        raw_hum = float(parts[6])
+        dht_valid_int = int(parts[7])
+        dht_age_ms = int(parts[8])
+    except ValueError as exc:
+        raise SerialProtocolError(f"Invalid FRAME2 DHT11 field: {text}") from exc
+
+    if dht_valid_int not in (0, 1):
+        raise SerialProtocolError(f"Invalid dht_valid flag {dht_valid_int} (must be 0 or 1)")
+    if dht_age_ms < 0:
+        raise SerialProtocolError(f"Negative dht_age_ms: {dht_age_ms}")
+
+    dht_valid = dht_valid_int == 1
+    if dht_valid:
+        if not math.isfinite(raw_temp) or raw_temp < -40.0 or raw_temp > 125.0:
+            raise SerialProtocolError(f"Invalid DHT11 temperature_c: {raw_temp}")
+        if not math.isfinite(raw_hum) or raw_hum < 0.0 or raw_hum > 100.0:
+            raise SerialProtocolError(f"Invalid DHT11 humidity_pct: {raw_hum}")
+        temp_c: Optional[float] = round(raw_temp, 2)
+        hum_pct: Optional[float] = round(raw_hum, 2)
+    else:
+        temp_c = None
+        hum_pct = None
 
     return "FRAME", FrameHeader(
         frame_id=frame_id,
         jpeg_size=jpeg_size,
         mq2_raw=mq2_raw,
         uptime_ms=uptime_ms,
+        protocol_version=2,
+        temperature_c=temp_c,
+        humidity_pct=hum_pct,
+        dht_valid=dht_valid,
+        dht_age_ms=dht_age_ms,
     )
 
 

@@ -2,7 +2,7 @@ import {
   Activity,
   AlertTriangle,
   Camera,
-  Clock,
+  Droplets,
   Flame,
   Gauge,
   Thermometer,
@@ -23,9 +23,15 @@ export interface KpiMetrics {
   mq2Calibrated: boolean;
   mq2Anomaly: boolean;
   mq2Stale: boolean;
+  gasSaturated: boolean;
+  temperatureC: number | null;
+  humidityPct: number | null;
+  dhtValid: boolean;
+  dhtStale: boolean;
+  tempRateOfRise: number | null;
+  tempAnomaly: boolean;
   alertLatencyMs: number | null;
   cameraFps: number | null;
-  uptimeFormatted: string | null;
 }
 
 interface SensorCardsProps {
@@ -43,24 +49,28 @@ export function SensorCards({ metrics }: SensorCardsProps) {
           ? "text-emerald-400"
           : "text-slate-300";
 
-  const mq2Valid =
+  const gasValid =
     metrics.backendReachable && !metrics.mq2Stale && metrics.mq2Raw != null;
 
-  const gasStatusText = !mq2Valid
+  const gasStatusText = !gasValid
     ? "N/A"
-    : !metrics.mq2Calibrated
-      ? "Uncalibrated"
-      : metrics.mq2Anomaly
-        ? "Anomaly"
-        : "Normal";
+    : metrics.gasSaturated
+      ? "Saturated"
+      : !metrics.mq2Calibrated
+        ? "Uncalibrated"
+        : metrics.mq2Anomaly
+          ? "Anomaly"
+          : "Normal";
 
-  const gasStatusColor = !mq2Valid
+  const gasStatusColor = !gasValid
     ? "text-slate-400"
-    : !metrics.mq2Calibrated
-      ? "text-amber-300"
-      : metrics.mq2Anomaly
-        ? "text-red-400"
+    : metrics.gasSaturated || metrics.mq2Anomaly
+      ? "text-red-400"
+      : !metrics.mq2Calibrated
+        ? "text-amber-300"
         : "text-emerald-400";
+
+  const dhtOk = metrics.backendReachable && !metrics.mq2Stale && metrics.dhtValid && !metrics.dhtStale;
 
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
@@ -73,7 +83,7 @@ export function SensorCards({ metrics }: SensorCardsProps) {
           {metrics.backendReachable ? metrics.systemState : "N/A"}
         </div>
         <div className="mt-0.5 text-[11px] text-slate-400">
-          {metrics.backendReachable ? "Fusion Engine" : "Backend Offline"}
+          {metrics.backendReachable ? "3-Modality Fusion" : "Backend Offline"}
         </div>
       </div>
 
@@ -98,14 +108,14 @@ export function SensorCards({ metrics }: SensorCardsProps) {
 
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          <span>MQ-2 Gas</span>
+          <span>MQ-135 Gas</span>
           <Gauge className="h-3.5 w-3.5 text-amber-400" />
         </div>
         <div className="mt-1.5 font-mono text-xl font-bold text-slate-100">
-          {mq2Valid ? metrics.mq2Raw : "N/A"}
+          {gasValid ? metrics.mq2Raw : "N/A"}
         </div>
         <div className="mt-0.5 text-[11px] text-slate-400">
-          {mq2Valid
+          {gasValid
             ? `Avg ${metrics.mq2RollingAvg?.toFixed(1) ?? "N/A"}`
             : "Sensor Unavailable"}
         </div>
@@ -113,7 +123,7 @@ export function SensorCards({ metrics }: SensorCardsProps) {
 
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          <span>MQ-2 Status</span>
+          <span>MQ-135 Status</span>
           <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
         </div>
         <div className={`mt-1.5 text-lg font-bold ${gasStatusColor}`}>
@@ -129,12 +139,51 @@ export function SensorCards({ metrics }: SensorCardsProps) {
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
         <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
           <span>Temperature</span>
-          <Thermometer className="h-3.5 w-3.5 text-slate-500" />
+          <Thermometer
+            className={`h-3.5 w-3.5 ${
+              dhtOk && metrics.tempAnomaly ? "text-red-400" : "text-rose-400"
+            }`}
+          />
         </div>
-        <div className="mt-1.5 text-sm font-semibold text-slate-400">
-          Unavailable
+        <div
+          className={`mt-1.5 font-mono text-xl font-bold ${
+            !dhtOk
+              ? "text-slate-400"
+              : metrics.tempAnomaly
+                ? "text-red-400"
+                : "text-rose-300"
+          }`}
+        >
+          {dhtOk && metrics.temperatureC != null
+            ? `${metrics.temperatureC.toFixed(1)}°C`
+            : "N/A"}
         </div>
-        <div className="mt-1 text-[11px] text-slate-500">Not Connected</div>
+        <div className="mt-0.5 text-[11px] text-slate-400">
+          {!dhtOk
+            ? "DHT11 Invalid/Stale"
+            : metrics.tempRateOfRise != null
+              ? `RoR: ${metrics.tempRateOfRise >= 0 ? "+" : ""}${metrics.tempRateOfRise.toFixed(1)}°C/m`
+              : "DHT11 Live"}
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
+        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
+          <span>Humidity</span>
+          <Droplets className="h-3.5 w-3.5 text-sky-400" />
+        </div>
+        <div
+          className={`mt-1.5 font-mono text-xl font-bold ${
+            dhtOk ? "text-sky-300" : "text-slate-400"
+          }`}
+        >
+          {dhtOk && metrics.humidityPct != null
+            ? `${metrics.humidityPct.toFixed(1)}%`
+            : "N/A"}
+        </div>
+        <div className="mt-0.5 text-[11px] text-slate-400">
+          {dhtOk ? "DHT11 Relative" : "DHT11 Unavailable"}
+        </div>
       </div>
 
       <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
@@ -163,25 +212,12 @@ export function SensorCards({ metrics }: SensorCardsProps) {
           {metrics.backendReachable &&
           metrics.cameraAvailable &&
           metrics.cameraFps != null
-            ? metrics.cameraFps.toFixed(1)
+            ? metrics.cameraFps.toFixed(2)
             : "N/A"}
         </div>
         <div className="mt-0.5 text-[11px] text-slate-400">
           {metrics.cameraAvailable ? "160×120 UART" : "Camera Offline"}
         </div>
-      </div>
-
-      <div className="rounded-lg border border-slate-800/90 bg-[#0d1526] p-3.5 shadow-sm">
-        <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-slate-400">
-          <span>Uptime</span>
-          <Clock className="h-3.5 w-3.5 text-indigo-400" />
-        </div>
-        <div className="mt-1.5 font-mono text-xl font-bold text-slate-100">
-          {metrics.backendReachable && metrics.uptimeFormatted
-            ? metrics.uptimeFormatted
-            : "N/A"}
-        </div>
-        <div className="mt-0.5 text-[11px] text-slate-400">ESP32 Uptime</div>
       </div>
     </div>
   );

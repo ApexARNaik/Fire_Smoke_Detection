@@ -67,7 +67,7 @@ export function Header({
               Fire &amp; Smoke Detection System
             </h1>
             <p className="text-xs text-slate-400">
-              Hybrid ESP32-CAM (Fire-Only Vision) + MQ-2 Gas Monitoring
+              Hybrid ESP32-CAM (Fire-Only) + MQ-135 + DHT11 Monitoring
             </p>
           </div>
         </div>

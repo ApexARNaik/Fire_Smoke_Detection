@@ -2,18 +2,23 @@
 #include <Arduino.h>
 #include "esp_camera.h"
 #include "img_converters.h"
+#include <DHT.h>
 
 // ============================================
 // CONFIGURATION
 // ============================================
 
 #define SERIAL_BAUD 921600
-#define MQ2_PIN 14
+#define GAS_SENSOR_PIN 14   // MQ-135 analog input (ADC2_CH6 via voltage protection)
 #define ADC_SAMPLES 8
 #define JPEG_QUALITY 70
 
+// DHT11 Temperature & Humidity Sensor
+#define DHT_PIN 13
+#define DHT_TYPE DHT11
+#define DHT_READ_INTERVAL_MS 2000
+
 // Status LED GPIOs (active HIGH through individual series resistors to GND)
-// Note: GPIO13 is reserved for upcoming DHT11 integration.
 #define LED_RED_PIN 12
 #define LED_YELLOW_PIN 15
 #define LED_GREEN_PIN 2
@@ -28,10 +33,19 @@ enum LedState {
   LED_STATE_FAULT = 3
 };
 
+DHT dht(DHT_PIN, DHT_TYPE);
+
 uint32_t frame_counter = 0;
 
 bool cameraReady = false;
 esp_err_t cameraError = ESP_OK;
+
+// Cached DHT11 state (updated non-blockingly every 2s)
+float cachedTempC = 0.0f;
+float cachedHumidityPct = 0.0f;
+bool dhtValid = false;
+unsigned long lastDhtReadMs = 0;
+unsigned long lastDhtAttemptMs = 0;
 
 LedState currentLedState = LED_STATE_FAULT;
 bool watchdogFault = true;
@@ -182,21 +196,41 @@ bool initializeCamera() {
 
 
 // ============================================
-// MQ-2 ANALOG READING
+// MQ-135 ANALOG READING & DHT11 SAMPLING
 // ============================================
 
-uint16_t readMQ2() {
+uint16_t readGasSensor() {
 
   uint32_t total = 0;
 
   for (int i = 0; i < ADC_SAMPLES; i++) {
 
-    total += analogRead(MQ2_PIN);
+    total += analogRead(GAS_SENSOR_PIN);
 
     delayMicroseconds(250);
   }
 
   return total / ADC_SAMPLES;
+}
+
+void updateDht11IfDue() {
+  unsigned long now = millis();
+  if (lastDhtAttemptMs != 0 && (now - lastDhtAttemptMs) < DHT_READ_INTERVAL_MS) {
+    return;
+  }
+  lastDhtAttemptMs = now;
+
+  float h = dht.readHumidity();
+  float t = dht.readTemperature();
+  if (isnan(h) || isnan(t) || h < 0.0f || h > 100.0f || t < -40.0f || t > 125.0f) {
+    dhtValid = false;
+    return;
+  }
+
+  cachedTempC = t;
+  cachedHumidityPct = h;
+  dhtValid = true;
+  lastDhtReadMs = now;
 }
 
 
@@ -269,22 +303,25 @@ void captureAndSend() {
     return;
   }
 
-  // Read MQ-2 sensor
-  uint16_t mq2Raw = readMQ2();
-
+  // Read MQ-135 gas sensor & cached DHT11 metadata
+  uint16_t gasRaw = readGasSensor();
   uint32_t uptime = millis();
+  uint32_t dhtAgeMs = dhtValid ? (uptime - lastDhtReadMs) : 0;
 
   frame_counter++;
 
-  // Existing backend protocol:
-  // FRAME,id,jpeg_size,mq2_raw,uptime_ms
-
+  // Versioned protocol v2:
+  // FRAME2,<frame_id>,<jpeg_size>,<gas_raw>,<uptime_ms>,<temp_c>,<humidity_pct>,<dht_valid>,<dht_age_ms>
   Serial.printf(
-    "FRAME,%lu,%u,%u,%lu\n",
+    "FRAME2,%lu,%u,%u,%lu,%.2f,%.2f,%d,%lu\n",
     (unsigned long)frame_counter,
     (unsigned int)jpegLength,
-    (unsigned int)mq2Raw,
-    (unsigned long)uptime
+    (unsigned int)gasRaw,
+    (unsigned long)uptime,
+    dhtValid ? cachedTempC : 0.0f,
+    dhtValid ? cachedHumidityPct : 0.0f,
+    dhtValid ? 1 : 0,
+    (unsigned long)dhtAgeMs
   );
 
   // Send JPEG binary data
@@ -304,14 +341,20 @@ void captureAndSend() {
 void printDiagnostics() {
 
   Serial.printf(
-    "CAMERA:%s,PSRAM:%s,MQ2:%u,"
+    "CAMERA:%s,PSRAM:%s,MQ135:%u,DHT11:%s,TEMP:%.1f,HUM:%.1f,"
     "JPEG:SOFTWARE,ERROR:0x%X\n",
 
     cameraReady ? "READY" : "FAILED",
 
     psramFound() ? "YES" : "NO",
 
-    (unsigned int)readMQ2(),
+    (unsigned int)readGasSensor(),
+
+    dhtValid ? "OK" : "INVALID",
+
+    cachedTempC,
+
+    cachedHumidityPct,
 
     (unsigned int)cameraError
   );
@@ -386,8 +429,9 @@ void testCapture() {
   }
 
   Serial.printf(
-    "TEST: MQ2_RAW:%u\n",
-    (unsigned int)readMQ2()
+    "TEST: MQ135_RAW:%u, DHT11:%s\n",
+    (unsigned int)readGasSensor(),
+    dhtValid ? "OK" : "INVALID"
   );
 }
 
@@ -407,7 +451,7 @@ void setup() {
   Serial.println();
   Serial.println("============================");
   Serial.println("FIRE AND SMOKE DETECTION");
-  Serial.println("GC2145 + MQ2 + USB SERIAL");
+  Serial.println("GC2145 + MQ135 + DHT11 + USB SERIAL");
   Serial.println("============================");
 
   // Wi-Fi is never initialized.
@@ -419,14 +463,16 @@ void setup() {
   // Startup in FAULT indication until a valid laptop state command is received
   setLedOutputs(false, true, false);
 
-  pinMode(MQ2_PIN, INPUT);
+  pinMode(GAS_SENSOR_PIN, INPUT);
 
   analogReadResolution(12);
 
   analogSetPinAttenuation(
-    MQ2_PIN,
+    GAS_SENSOR_PIN,
     ADC_11db
   );
+
+  dht.begin();
 
   cameraReady = initializeCamera();
 
@@ -451,6 +497,7 @@ void setup() {
 void loop() {
 
   updateStatusLeds();
+  updateDht11IfDue();
 
   if (Serial.available() == 0) {
 

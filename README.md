@@ -6,22 +6,25 @@ Academic prototype for real-time fire and smoke detection combining computer vis
 
 ## Architecture
 
-- **Hardware:** AI-Thinker ESP32-CAM (`GC2145` sensor, `160×120` `FRAMESIZE_QQVGA`, `10 MHz` XCLK, `RGB565` capture with `frame2jpg` software JPEG encoding) + MQ-2 gas/smoke sensor on `GPIO14` (`ADC2_CH6`, 12-bit, `ADC_11db` attenuation via voltage divider) + 3 active-HIGH status LEDs + FTDI YP-05 USB-to-TTL programmer. Wi-Fi is never initialized so `ADC2` remains available. No physical buzzer is used (`GPIO13` is reserved for upcoming DHT11 integration).
+- **Hardware:** AI-Thinker ESP32-CAM (`GC2145` sensor, `160×120` `FRAMESIZE_QQVGA`, `10 MHz` XCLK, `RGB565` capture with `frame2jpg` software JPEG encoding) + **MQ-135** gas sensor on `GPIO14` (`ADC2_CH6`, 12-bit, `ADC_11db` attenuation via voltage protection, clean-air baseline ~1500 ADC) + **DHT11** temperature & humidity sensor on `GPIO13` (`3.3V`, `GND`, 2 s non-blocking sampling) + 3 active-HIGH status LEDs + FTDI YP-05 USB-to-TTL programmer. Wi-Fi is never initialized so `ADC2` remains available. No physical buzzer is used.
+- **Required Arduino Libraries:** `DHT sensor library` (by Adafruit) and `Adafruit Unified Sensor`.
 - **Serial Protocol (`921600 8N1`):**
-  - Capture & Diagnostics: `C` → `FRAME,<frame_id>,<jpeg_size>,<mq2_raw>,<uptime_ms>\n` + `<jpeg_size>` raw JPEG bytes (default `CAPTURE_INTERVAL_S=1.0`, one still image per second); `P` → `PONG\n` (protocol resynchronization); `T` (diagnostics); `D` (capture self-test).
+  - Capture & Diagnostics: `C` → `FRAME2,<frame_id>,<jpeg_size>,<gas_raw>,<uptime_ms>,<temp_c>,<humidity_pct>,<dht_valid>,<dht_age_ms>\n` + `<jpeg_size>` raw JPEG bytes (default `CAPTURE_INTERVAL_S=1.0`, one still image per second; backend also remains backward-compatible with v1 `FRAME`); `P` → `PONG\n` (protocol resynchronization); `T` (diagnostics); `D` (capture self-test).
   - LED State Commands (single-byte, silent): `G` (`NORMAL`, Green ON), `Y` (`SUSPECT`, Yellow ON), `R` (`ALARM`, Red ON), `F` (`FAULT/DEGRADED`, Yellow blinking).
   - Watchdog: ESP32-CAM defaults to `FAULT` on startup and enters `FAULT` blinking if no LED state command arrives within 5 seconds (preserving an active `ALARM` Red LED if one was active).
-- **Laptop Audible Alarm:** Uses Python's built-in Windows `winsound` module to play a repeating asynchronous system alert through the laptop speakers when `alarm_status == "ALARM"` (suppressed in simulation mode by default, with mute and test controls in the dashboard).
+- **3-Modality Sensor Fusion:** Combines fire-only YOLOv8 visual detection, MQ-135 baseline-relative gas anomaly, and DHT11 temperature / rate-of-rise (humidity alone never triggers fire).
+- **Laptop Audible Alarm:** Uses Python's built-in Windows `winsound` module to play a repeating asynchronous system alert through the laptop speakers when `alarm_status == "ALARM"` (suppressed in simulation mode by default, with mute, test, and acknowledge controls in the dashboard).
 - **Firmware:** [Fire_Smoke_CAM/Fire_Smoke_CAM.ino](Fire_Smoke_CAM/Fire_Smoke_CAM.ino) (synchronized with [firmware/esp32_cam_serial/esp32_cam_serial.ino](firmware/esp32_cam_serial/esp32_cam_serial.ino)).
 
-### ESP32-CAM Status LED Wiring
+### ESP32-CAM Pin Map (MQ-135 + DHT11 + Status LEDs)
 
-| LED Color | ESP32-CAM GPIO | Logic | State Indication |
-| --- | --- | --- | --- |
-| Red | `GPIO12` | Active HIGH + series resistor to GND | `ALARM` (`R`) |
-| Yellow | `GPIO15` | Active HIGH + series resistor to GND | `SUSPECT` (`Y`) / Blinking `FAULT` (`F`) |
-| Green | `GPIO2` | Active HIGH + series resistor to GND | `NORMAL` (`G`) |
-| *(Reserved)* | `GPIO13` | Reserved for DHT11 | Not allocated to LED or buzzer |
+| Component | ESP32-CAM GPIO | Notes |
+| --- | --- | --- |
+| MQ-135 Analog Out | `GPIO14` (`ADC2_CH6`) | Via voltage protection; clean-air ~1500 ADC |
+| DHT11 DATA | `GPIO13` | VCC → `3.3V`, GND → common `GND` |
+| Red LED | `GPIO12` | Active HIGH + series resistor to GND (`ALARM` / `R`) |
+| Yellow LED | `GPIO15` | Active HIGH + series resistor to GND (`SUSPECT` / `Y`, Blinking `FAULT` / `F`) |
+| Green LED | `GPIO2` | Active HIGH + series resistor to GND (`NORMAL` / `G`) |
 - **Backend:** Python, FastAPI, Uvicorn, PySerial, OpenCV, NumPy, Ultralytics YOLO, SQLite, Pydantic Settings.
 - **Frontend:** React, Vite, TypeScript, Tailwind CSS, Recharts, Lucide React.
 

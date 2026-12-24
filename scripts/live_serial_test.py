@@ -82,9 +82,14 @@ def main() -> int:
                         dropped_frames += (h.frame_id - last_frame_id - 1)
                     last_frame_id = h.frame_id
                     shape = parsed.image_bgr.shape
+                    dht_info = (
+                        f"temp={h.temperature_c:.1f}C hum={h.humidity_pct:.1f}% age={h.dht_age_ms}ms"
+                        if h.dht_valid and h.temperature_c is not None and h.humidity_pct is not None
+                        else "dht=INVALID"
+                    )
                     print(
                         f"[{i+1}/{args.frames}] OK: frame_id={h.frame_id} bytes={len(parsed.jpeg_bytes)} "
-                        f"shape={shape} mq2_raw={h.mq2_raw} uptime={h.uptime_ms}ms"
+                        f"shape={shape} mq135_raw={h.mq2_raw} {dht_info} uptime={h.uptime_ms}ms"
                     )
             except SerialProtocolError as exc:
                 fail_count += 1

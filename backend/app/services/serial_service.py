@@ -54,6 +54,10 @@ class FramePacket:
     host_timestamp: str
     received_monotonic: float
     source_mode: str  # "hardware" | "simulation"
+    temperature_c: Optional[float] = None
+    humidity_pct: Optional[float] = None
+    dht_valid: bool = False
+    dht_age_ms: Optional[int] = None
 
 
 class SerialAcquisitionService:
@@ -406,6 +410,10 @@ class SerialAcquisitionService:
                     host_timestamp=now_iso,
                     received_monotonic=rx_mono,
                     source_mode="hardware",
+                    temperature_c=parsed.header.temperature_c,
+                    humidity_pct=parsed.header.humidity_pct,
+                    dht_valid=parsed.header.dht_valid,
+                    dht_age_ms=parsed.header.dht_age_ms,
                 )
                 with self._data_lock:
                     self._latest_frame = packet
@@ -481,6 +489,10 @@ class SerialAcquisitionService:
             host_timestamp=now_iso,
             received_monotonic=now_mono,
             source_mode="simulation",
+            temperature_c=round(28.5 + (8.0 if 15.0 <= cycle <= 21.0 else 0.0), 2),
+            humidity_pct=48.0,
+            dht_valid=True,
+            dht_age_ms=500,
         )
 
         with self._data_lock:
